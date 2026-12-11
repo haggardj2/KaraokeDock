@@ -288,8 +288,8 @@ async function ensureMediaFolders(paths: RuntimePaths, config: StationConfig): P
     message: 'Choose your karaoke media folders',
     detail:
       'Pick the folder or folders that hold your karaoke files. They can be on different drives. ' +
-      'KaraokeDock only plays media from these folders.\n\n' +
-      'You can change them later from the tray menu: Media Folders…',
+      'KaraokeDock plays media from these folders and from any library or break music folder you add in Admin.\n\n' +
+      'Add or change libraries later from the tray menu: Media Libraries…',
     buttons: ['Choose Folders…'],
   });
   const folders = await chooseMediaFolders([]) ?? [app.getPath('home')];
@@ -886,14 +886,20 @@ function launchServer(paths: RuntimePaths, env: NodeJS.ProcessEnv) {
   return waitForHealth(stationHealthUrl, HEALTH_TIMEOUT_MS);
 }
 
-// Tray › Media Folders…: choose new folders and restart the server (Postgres keeps running).
+// Tray › Extra Allowed Folders…: folders media may play from besides the libraries and break
+// music folders set in Admin (those are allowed automatically). Choosing new folders restarts
+// the server (Postgres keeps running).
 async function changeMediaFolders() {
   if (!runtimePaths || !serverEnv || stationStatus !== 'running') return;
   const current = getMediaFolders(readStationConfig(runtimePaths));
   const response = await showStationMessageBox({
     type: 'info',
-    message: 'Media folders',
-    detail: `KaraokeDock plays media from:\n\n${current.join('\n') || '(none chosen)'}`,
+    message: 'Extra allowed folders',
+    detail:
+      'Karaoke libraries and break music folders are set in Admin › Media Libraries and Break Music, ' +
+      'and KaraokeDock can always play from them. Add folders here only for other media, such as ' +
+      'files referenced by older playlists or a backup that point outside your libraries.\n\n' +
+      `Currently allowed:\n\n${current.join('\n') || '(none chosen)'}`,
     buttons: ['Choose Folders…', 'Cancel'],
     defaultId: 0,
     cancelId: 1,
@@ -1126,7 +1132,9 @@ function stationMenuItems(): Electron.MenuItemConstructorOptions[] {
     { label: 'Open Requests', enabled: running, click: () => void showAppPath('/requests') },
     { label: 'Open Player Window', enabled: running, accelerator: 'CommandOrControl+P', click: () => void openPlayerWindow() },
     { type: 'separator' },
-    { label: 'Media Folders…', enabled: running, click: () => void changeMediaFolders() },
+    // Libraries and break music folders are chosen in Admin; Station allows playback from them.
+    { label: 'Media Libraries…', enabled: running, click: () => void showAppPath('/admin#libraries') },
+    { label: 'Extra Allowed Folders…', enabled: running, click: () => void changeMediaFolders() },
     {
       label: 'Start at Login',
       type: 'checkbox',

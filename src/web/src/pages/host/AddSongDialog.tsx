@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { api } from '../../api'
 import { useAuth } from '../../auth-context'
 import MaterialIcon from '../../components/MaterialIcon'
@@ -6,6 +6,7 @@ import KarafunLogo from '../../components/KarafunLogo'
 import { KARAOKE_NERDS_SEARCH_DELAY_MS, LOCAL_SEARCH_DELAY_MS, fetchVideoTitle, renderSearchResultText } from './songSearch'
 import type { QueueState } from './types'
 import { searchKarafun, type KarafunTrack } from '../requests/karafunSearch'
+import type { TrackToolsTarget } from '../../components/TrackToolsDialog'
 
 // Opened from a singer's dialog, it starts out adding for that singer.
 export type AddSongPreset = { singerId: string | null; name: string }
@@ -25,6 +26,8 @@ export default function AddSongDialog({
   downloadingTrack,
   downloadVideo,
   refreshQueue,
+  renderTrackToolsButton,
+  searchRevision,
   onClose,
 }: {
   preset: AddSongPreset | null
@@ -39,6 +42,8 @@ export default function AddSongDialog({
   downloadingTrack: string | null
   downloadVideo: (url: string, title: string, artist: string, brand?: string, discId?: string) => void | Promise<void>
   refreshQueue: () => Promise<void>
+  renderTrackToolsButton: (target: TrackToolsTarget, label?: string) => ReactNode
+  searchRevision: number
   onClose: () => void
 }) {
   const auth = useAuth()
@@ -116,7 +121,7 @@ export default function AddSongDialog({
         clearTimeout(manualRequestSearchTimeoutRef.current)
       }
     }
-  }, [manualRequestQuery, manualRequestMode])
+  }, [manualRequestQuery, manualRequestMode, searchRevision])
 
 
   async function searchManualRequest(query: string) {
@@ -578,23 +583,26 @@ export default function AddSongDialog({
                       onClick={() => addManualRequestLocal(track.id)}
                     >
                       {renderSearchResultText(track, track.disc_id ? { text: track.disc_id } : undefined)}
-                      <button
-                        className="control-btn primary"
-                        style={{
-                          padding: '6px 10px',
-                          fontSize: '13px',
-                          minWidth: '40px'
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          addManualRequestLocal(track.id);
-                        }}
-                        disabled={busy}
-                        aria-label="Add to queue"
-                        title="Add to queue"
-                      >
-                        {busy ? '…' : <MaterialIcon name="add" style={{ fontSize: 16 }} />}
-                      </button>
+                      <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                        {renderTrackToolsButton({ trackId: track.id, title: track.title, artist: track.artist })}
+                        <button
+                          className="control-btn primary"
+                          style={{
+                            padding: '6px 10px',
+                            fontSize: '13px',
+                            minWidth: '40px'
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            addManualRequestLocal(track.id);
+                          }}
+                          disabled={busy}
+                          aria-label="Add to queue"
+                          title="Add to queue"
+                        >
+                          {busy ? '…' : <MaterialIcon name="add" style={{ fontSize: 16 }} />}
+                        </button>
+                      </div>
                     </div>
                   ))
                 ) : manualRequestMode === 'karafun' ? (
@@ -630,6 +638,10 @@ export default function AddSongDialog({
                     >
                       {renderSearchResultText(track, track.brand ? { text: track.brand, brand: true } : undefined)}
                       <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                        {renderTrackToolsButton(
+                          { external: { url: track.url, title: track.title, artist: track.artist, brand: track.brand } },
+                          'Mark this video as bad',
+                        )}
                         {allowDownloads && (
                           <button
                             className={`control-btn search-result-action${downloadingTrack === track.url ? '' : ' success'}`}

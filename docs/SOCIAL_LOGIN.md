@@ -60,7 +60,7 @@ Accounts are **not automatically merged by matching names**. A new social accoun
 
 Use this when social sign-in creates a second singer for someone whose password or OIDC account already exists. Linking is available only in **Admin > User Manager**, not on Host.
 
-Deploy the updated server and run normal database migrations, including `026_account_login_links.sql`. This stores explicit account links and records which credential created a session. Earlier singer-only merges do not automatically grant account privileges.
+Deploy the updated server and run normal database migrations (`init.sql` then `upgrades.sql`; the account-links section was migration 026). This stores explicit account links and records which credential created a session. Earlier singer-only merges do not automatically grant account privileges.
 
 1. Sign in once with Google or Facebook so the social identity exists.
 2. Sign back in as an administrator using your password or OIDC account.
@@ -79,7 +79,7 @@ The merge cannot be undone automatically. To copy selected historical songs with
 
 ## Before configuring a provider
 
-Upgrade the app and apply its normal database migrations first, including `023_singer_social_login.sql`. The standard container startup runs them automatically. For a Dockerless install, run `npm run migrate` in `src/server` with your usual database configuration before starting the upgraded API.
+Upgrade the app and apply its normal database migrations first (`init.sql` then `upgrades.sql`, which includes the social-login changes). The standard container startup runs them automatically. For a Dockerless install, run `npm run migrate` in `src/server` with your usual database configuration before starting the upgraded API.
 
 1. Choose a stable public HTTPS origin for the request page, such as `https://karaoke.example.com`. Set `WEB_APP_URL` to this origin and allow it in `ORIGIN`. Make sure your reverse proxy forwards `/api/` to KaraokeDock and has a valid certificate. Never expose PostgreSQL to make OAuth work.
 2. Open KaraokeDock using that exact origin. Browser storage binds each login attempt to its initiating origin and tab. Do not start at a LAN IP and return to a different public hostname.

@@ -2,7 +2,8 @@ import { API_BASE } from './api'
 
 // Player background settings shared by the Host controls and the Player display.
 
-export type PlayerBackgroundMode = 'default' | 'image' | 'slideshow'
+// visualizer: MilkDrop presets (Butterchurn) that move with the break music.
+export type PlayerBackgroundMode = 'default' | 'image' | 'slideshow' | 'visualizer'
 export type PlayerBackgroundTransitionStyle = 'fade' | 'slide' | 'zoom'
 
 export type PlayerBackgroundSlideshowImage = {
@@ -70,7 +71,9 @@ export function normalizePlayerBackgroundSettings(value: unknown): PlayerBackgro
       ? 'image'
       : settings.mode === 'slideshow' && slideshowImages.length > 0
         ? 'slideshow'
-        : 'default'
+        : settings.mode === 'visualizer'
+          ? 'visualizer'
+          : 'default'
   const interval = Number(settings.slideshowIntervalSeconds)
   const transitionDuration = Number(settings.slideshowTransitionDurationSeconds)
   return {

@@ -103,6 +103,20 @@ takes a video URL. On a phone the four sources wrap onto two rows.
 
 ![Add to Queue dialog searching KaraFun](screenshots/host-add-song.png)
 
+#### Fix a track: rename it or mark it bad
+
+Select the **Track tools** button (a wrench) on a search result in **Add song**, on
+a song in a singer's queue, or from the now-playing **More controls** menu.
+
+- **Rename file** renames a local track's file to the library's filename format
+  (for example `Disc ID - Artist - Title`), from Disc ID, Artist and Title fields
+  with a preview. The song keeps its queue and history. ZIPs and both files of a
+  CDG+MP3 pair are renamed. This needs the library mapped read/write in Docker.
+- **Mark as bad** hides a corrupt, incomplete or broken song from search straight
+  away, so it can't be requested. It also works on Karaoke Nerds results, such as
+  a video that was deleted from YouTube. Admins review these under
+  **Admin → Bad Tracks**, where they can restore a song or delete its file(s).
+
 #### Merge a guest into a signed-in singer
 
 When someone first joined by name and later signed in with Google, Facebook, SSO
@@ -329,7 +343,7 @@ stored in PostgreSQL; they are not all configured through `.env`.
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Bundled database credentials |
 | `DB_PATH` | Persistent host PostgreSQL storage |
 | `DB_PORT` | Published database port; default 5432 |
-| `KARAOKE_PATH` | Host library mounted read-only at `/media/karaoke` |
+| `KARAOKE_PATH` | Host library mounted read/write at `/media/karaoke`, so hosts can rename files and admins can delete bad tracks (add `:ro` to keep it read-only) |
 | `DOWNLOADS_PATH` | Writable downloads mounted at `/media/downloads` |
 | `BREAKMUSIC_PATH` | Host music mounted read-only at `/media/breakmusic` |
 | `IMAGES_PATH` | Writable profile/background images mounted at `/media/images` |
@@ -441,8 +455,9 @@ db: PostgreSQL 18 (5432)
 
 Media is indexed in PostgreSQL. Request and Host actions update the queue, which
 is broadcast to connected clients. Player streams local video, transcoded CDG,
-or supported external content. Library mounts are read-only; downloads and image
-uploads use separate writable mounts.
+or supported external content. The karaoke library is mounted read/write only so
+hosts can rename files and admins can delete bad tracks; break music is read-only,
+and downloads and image uploads use separate writable mounts.
 
 The web app uses React 19, TypeScript 7, and Vite. The server uses Node.js,
 Express, PostgreSQL, and FFmpeg with Rubber Band pitch shifting.

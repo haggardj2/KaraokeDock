@@ -4,14 +4,19 @@ import { useAuth } from "../../auth-context";
 import MaterialIcon from "../../components/MaterialIcon";
 import SnapshotsCard from "./SnapshotsCard";
 import {
+  canChooseSaveLocation,
+  chooseSaveLocation,
   encodePassphraseHeader,
-  filenameFromDisposition,
+  saveResponseAsDownload,
   MIN_BACKUP_PASSPHRASE_LENGTH,
   parseBackupHeader,
   passphraseProblem,
   type BackupFileInfo,
   type BackupKind,
 } from "./backupFile";
+
+const CHOOSE_LOCATION_KEY = "karaokedock.backup.chooseLocation";
+const ENCRYPT_KEY = "karaokedock.backup.encrypt";
 
 async function errorMessage(response: Response): Promise<string> {
   try {
@@ -51,11 +56,20 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
   onDatabaseRestored: () => void;
 }) {
   const card = CARDS[kind];
+  // Off unless the admin turns it on (and the choice is remembered): the passphrase fields only
+  // appear for an encrypted backup.
+  const [encrypt, setEncrypt] = useState(() => {
+    try { return window.localStorage.getItem(ENCRYPT_KEY) === "1"; } catch { return false; }
+  });
   const [passphrase, setPassphrase] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [fileInfo, setFileInfo] = useState<BackupFileInfo | null>(null);
   const [restorePassphrase, setRestorePassphrase] = useState("");
+  // Off by default: backups go to the browser's downloads folder unless the admin asks to choose.
+  const [chooseLocation, setChooseLocation] = useState(() => {
+    try { return canChooseSaveLocation() && window.localStorage.getItem(CHOOSE_LOCATION_KEY) === "1"; } catch { return false; }
+  });
   const [busy, setBusy] = useState<"backup" | "restore" | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -68,10 +82,21 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
 
   async function backUp(event: FormEvent) {
     event.preventDefault();
-    const problem = passphraseProblem(passphrase, confirmation);
+    const problem = encrypt ? passphraseProblem(passphrase, confirmation) : null;
     if (problem) {
       setError(problem);
       return;
+    }
+    let target = null;
+    if (chooseLocation) {
+      const stamp = new Date().toISOString().slice(0, 16).replace("T", "-").replace(":", "");
+      try {
+        target = await chooseSaveLocation(`karaokedock-${kind}-${stamp}.kdbackup`, "KaraokeDock backup", ".kdbackup");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not choose where to save.");
+        return;
+      }
+      if (!target) return;
     }
     setBusy("backup");
     setError("");
@@ -80,22 +105,15 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
       const response = await fetch(`${API_BASE}/api/admin/backup/${kind}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-session-token": sessionToken },
-        body: JSON.stringify({ passphrase }),
+        body: JSON.stringify(encrypt ? { encrypt: true, passphrase } : { encrypt: false }),
       });
       if (!response.ok) throw new Error(await errorMessage(response));
-      const blob = await response.blob();
-      const name = filenameFromDisposition(response.headers.get("content-disposition"), `karaokedock-${kind}.kdbackup`);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = name;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const name = await saveResponseAsDownload(response, `karaokedock-${kind}.kdbackup`, target);
       setPassphrase("");
       setConfirmation("");
-      setStatus(`Downloaded ${name}. Keep the passphrase somewhere safe: without it this backup can't be restored.`);
+      setStatus(encrypt
+        ? `Downloaded ${name}. Keep the passphrase somewhere safe: without it this backup can't be restored.`
+        : `Downloaded ${name}. It isn't encrypted, so keep the file somewhere private.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Backup failed.");
     } finally {
@@ -114,7 +132,7 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
   async function restore(event: FormEvent) {
     event.preventDefault();
     if (!file || !fileInfo || fileProblem) return;
-    if (restorePassphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
+    if (fileInfo.encrypted && restorePassphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
       setError(`Enter the passphrase used for this backup (at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters).`);
       return;
     }
@@ -128,7 +146,7 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
         headers: {
           "Content-Type": "application/octet-stream",
           "x-session-token": sessionToken,
-          "x-backup-passphrase": encodePassphraseHeader(restorePassphrase),
+          ...(fileInfo.encrypted ? { "x-backup-passphrase": encodePassphraseHeader(restorePassphrase) } : {}),
         },
         body: file,
       });
@@ -165,20 +183,46 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
 
         <form className="backup-form" onSubmit={backUp}>
           <h3>Back up</h3>
-          <div className="form-group">
-            <label className="form-label" htmlFor={id("passphrase")}>Passphrase</label>
-            <input id={id("passphrase")} className="form-input" type="password" autoComplete="new-password"
-              value={passphrase} onChange={(e) => setPassphrase(e.target.value)} disabled={busy !== null}
-              aria-describedby={id("passphrase-help")} />
-            <p id={id("passphrase-help")} className="backup-help">
-              The backup is encrypted with this passphrase (at least {MIN_BACKUP_PASSPHRASE_LENGTH} characters). It isn't stored anywhere and can't be recovered.
+          <label className="snapshot-toggle">
+            <input type="checkbox" checked={encrypt} disabled={busy !== null}
+              onChange={(e) => {
+                setEncrypt(e.target.checked);
+                try { window.localStorage.setItem(ENCRYPT_KEY, e.target.checked ? "1" : "0"); } catch { /* private mode */ }
+              }} />
+            <span>Encrypt with a passphrase</span>
+          </label>
+          {encrypt ? (
+            <>
+              <div className="form-group">
+                <label className="form-label" htmlFor={id("passphrase")}>Passphrase</label>
+                <input id={id("passphrase")} className="form-input" type="password" autoComplete="new-password"
+                  value={passphrase} onChange={(e) => setPassphrase(e.target.value)} disabled={busy !== null}
+                  aria-describedby={id("passphrase-help")} />
+                <p id={id("passphrase-help")} className="backup-help">
+                  At least {MIN_BACKUP_PASSPHRASE_LENGTH} characters. It isn't stored anywhere and can't be recovered.
+                </p>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor={id("confirm")}>Confirm passphrase</label>
+                <input id={id("confirm")} className="form-input" type="password" autoComplete="new-password"
+                  value={confirmation} onChange={(e) => setConfirmation(e.target.value)} disabled={busy !== null} />
+              </div>
+            </>
+          ) : (
+            <p className="backup-help">
+              Without encryption anyone with the file can read it{kind === "settings" ? ", including sign-in and Gateway secrets" : ", including users, settings and their secrets"}.
             </p>
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor={id("confirm")}>Confirm passphrase</label>
-            <input id={id("confirm")} className="form-input" type="password" autoComplete="new-password"
-              value={confirmation} onChange={(e) => setConfirmation(e.target.value)} disabled={busy !== null} />
-          </div>
+          )}
+          {canChooseSaveLocation() && (
+            <label className="snapshot-toggle">
+              <input type="checkbox" checked={chooseLocation} disabled={busy !== null}
+                onChange={(e) => {
+                  setChooseLocation(e.target.checked);
+                  try { window.localStorage.setItem(CHOOSE_LOCATION_KEY, e.target.checked ? "1" : "0"); } catch { /* private mode */ }
+                }} />
+              <span>Choose where to save (otherwise it goes to your downloads folder)</span>
+            </label>
+          )}
           <button className="btn primary" type="submit" disabled={busy !== null}>
             <MaterialIcon name="download" />
             {busy === "backup" ? "Creating backup…" : `Download ${card.title.toLowerCase()} backup`}
@@ -198,14 +242,17 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
                 <p className="backup-file-info" role="status">
                   {CARDS[fileInfo.kind].title} backup made {formatCreatedAt(fileInfo.createdAt)}
                   {fileInfo.appVersion && ` with KaraokeDock ${fileInfo.appVersion}`}
+                  {fileInfo.encrypted ? "" : " (not encrypted)"}
                 </p>
               )}
           </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor={id("restore-passphrase")}>Passphrase</label>
-            <input id={id("restore-passphrase")} className="form-input" type="password" autoComplete="off"
-              value={restorePassphrase} onChange={(e) => setRestorePassphrase(e.target.value)} disabled={busy !== null} />
-          </div>
+          {fileInfo?.encrypted && !fileProblem && (
+            <div className="form-group">
+              <label className="form-label" htmlFor={id("restore-passphrase")}>Passphrase</label>
+              <input id={id("restore-passphrase")} className="form-input" type="password" autoComplete="off"
+                value={restorePassphrase} onChange={(e) => setRestorePassphrase(e.target.value)} disabled={busy !== null} />
+            </div>
+          )}
           <button className={`btn ${kind === "database" ? "danger" : ""}`} type="submit"
             disabled={busy !== null || !fileInfo || Boolean(fileProblem)}>
             <MaterialIcon name="restore" />
@@ -217,14 +264,18 @@ function BackupCard({ kind, sessionToken, onDatabaseRestored }: {
   );
 }
 
-// Admin › Backup & Restore: encrypted backups of the whole database (with images) or just settings,
+// Admin › Backup & Restore: backups (optionally encrypted) of the whole database (with images) or just settings,
 // and automatic snapshots kept on the server.
-export default function BackupSection({ sessionToken }: { sessionToken: string }) {
+export default function BackupSection({ sessionToken, pickFolder }: {
+  sessionToken: string;
+  // The Station's native folder picker; undefined from it means it isn't available here.
+  pickFolder?: (title: string, currentPath: string) => Promise<string | null | undefined>;
+}) {
   const auth = useAuth();
   return (
     <>
       <BackupCard kind="database" sessionToken={sessionToken} onDatabaseRestored={() => void auth.handleLogout()} />
-      <SnapshotsCard sessionToken={sessionToken} onDatabaseRestored={() => void auth.handleLogout()} />
+      <SnapshotsCard sessionToken={sessionToken} pickFolder={pickFolder} onDatabaseRestored={() => void auth.handleLogout()} />
       <BackupCard kind="settings" sessionToken={sessionToken} onDatabaseRestored={() => void auth.handleLogout()} />
     </>
   );

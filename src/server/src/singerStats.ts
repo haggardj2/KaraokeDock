@@ -1,6 +1,7 @@
 // server/src/singerStats.ts
 // Shared helper for recalculating singer stats from the authoritative
-// done-song count in the queue table.
+// done-song count in the queue table. Only the current show counts: rows archived by
+// "Clear all" are history, not part of the rotation's fairness stats.
 
 import { query } from './db.js';
 import type { PoolClient } from 'pg';
@@ -19,7 +20,7 @@ import type { PoolClient } from 'pg';
 export async function recalculateSingerStats(singerId: string, client?: PoolClient): Promise<void> {
   const runQuery = client ? client.query.bind(client) : query;
   const countRes = await runQuery<{ cnt: number }>(
-    `SELECT COUNT(*)::int AS cnt FROM queue WHERE singer_id = $1 AND status = 'done'`,
+    `SELECT COUNT(*)::int AS cnt FROM queue WHERE singer_id = $1 AND status = 'done' AND archived_at IS NULL`,
     [singerId],
   );
   const totalSungCount = countRes.rows[0]?.cnt ?? 0;
@@ -32,6 +33,7 @@ export async function recalculateSingerStats(singerId: string, client?: PoolClie
                 FROM queue
                WHERE singer_id = $2
                  AND status = 'done'
+                 AND archived_at IS NULL
             )
       WHERE id = $2`,
     [totalSungCount, singerId],
@@ -45,6 +47,7 @@ export async function recalculateSingerStats(singerId: string, client?: PoolClie
                 FROM queue
                WHERE singer_id = $2
                  AND status = 'done'
+                 AND archived_at IS NULL
             )
        FROM rotations rot
       WHERE rs.singer_id = $2

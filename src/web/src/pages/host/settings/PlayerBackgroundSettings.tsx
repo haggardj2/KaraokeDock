@@ -67,6 +67,7 @@ export default function PlayerBackgroundSettings({ playerSettings }: { playerSet
               ['default', 'Default splash', 'Use the built-in player splash.'],
               ['image', 'Static image', 'Show one selected image.'],
               ['slideshow', 'Slideshow', 'Rotate through selected images.'],
+              ['visualizer', 'MilkDrop visualizer', 'Animated visuals that move with the break music. Displays without WebGL 2 show a simpler spectrum.'],
             ] as const).map(([mode, label, description]) => (
               <label
                 key={mode}
@@ -100,7 +101,7 @@ export default function PlayerBackgroundSettings({ playerSettings }: { playerSet
             ))}
           </div>
 
-          {playerBackgroundMode !== 'default' && (
+          {(playerBackgroundMode === 'image' || playerBackgroundMode === 'slideshow') && (
             <>
               <input
                 ref={playerBackgroundImageInputRef}

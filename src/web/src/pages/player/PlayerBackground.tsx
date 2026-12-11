@@ -1,17 +1,26 @@
+import { lazy, Suspense, type RefObject } from "react";
 import PlayerBackgroundImage from "../../components/PlayerBackgroundImage";
 import { getApiAssetUrl, type PlayerBackgroundSettings } from "../../playerBackground";
 
-// The Player's custom background: one image or a slideshow, plus a retry notice when settings fail to load.
+const MilkdropVisualizer = lazy(() => import("./MilkdropVisualizer"));
+
+// The Player's custom background: one image, a slideshow or the MilkDrop visualizer, plus a retry notice when settings fail to load.
 export default function PlayerBackground({
   settings,
   error,
   slideIndex,
   onRetry,
+  audioRef,
+  showVisualizer = false,
 }: {
   settings: PlayerBackgroundSettings;
   error: boolean;
   slideIndex: number;
   onRetry: () => void;
+  // The break music element the visualizer listens to.
+  audioRef?: RefObject<HTMLAudioElement | null>;
+  // Only the waiting screen runs the visualizer; during songs it would just use the GPU.
+  showVisualizer?: boolean;
 }) {
   const errorNotice = error ? <div role="alert" className="player-background-error">
       Player background settings could not load.{' '}
@@ -20,6 +29,11 @@ export default function PlayerBackground({
   if (settings.mode === "image") {
     const imageUrl = getApiAssetUrl(settings.imageUrl);
     return <>{errorNotice}{imageUrl && <PlayerBackgroundImage src={imageUrl} />}</>;
+  }
+  if (settings.mode === "visualizer") {
+    return <>{errorNotice}{showVisualizer && (
+      <Suspense fallback={null}><MilkdropVisualizer audioRef={audioRef} /></Suspense>
+    )}</>;
   }
   if (settings.mode !== "slideshow") {
     return errorNotice;

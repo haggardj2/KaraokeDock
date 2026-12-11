@@ -1560,6 +1560,15 @@
   overflow: hidden;
 }
 
+:is(.host-page, .host-bar-actions) .break-library-panel.is-flash {
+  animation: break-library-flash 0.9s ease-out;
+}
+
+@keyframes break-library-flash {
+  0% { box-shadow: inset 0 0 0 2px var(--color-accent); }
+  100% { box-shadow: inset 0 0 0 2px transparent; }
+}
+
 :is(.host-page, .host-bar-actions) .break-manager-panel {
   display: flex;
   flex-direction: column;

@@ -12,6 +12,7 @@ import ProfileImageEditor from "../components/ProfileImageEditor";
 import ProfileDialog from "../components/ProfileDialog";
 import ThemePicker from "../components/ThemePicker";
 import KarafunLogo from "../components/KarafunLogo";
+import { KaraokeNerdsIcon, LocalLibraryIcon } from "../components/SourceIcons";
 import { downloadJsonFile, readJsonFile, safeHistoryFilename } from "../utils/jsonFiles";
 import {
   BROWSE_LETTERS,
@@ -895,14 +896,16 @@ export default function Requests() {
                                   className={`filter-chip ${sourceFilter === "local" ? "active" : ""}`}
                                   onClick={() => setSourceFilter("local")}
                                 >
-                                  <span>📚 Local</span>
+                                  <LocalLibraryIcon size={15} />
+                                  <span>Local</span>
                                 </button>
                                 {externalLibraryEnabled && (
                                   <button
                                     className={`filter-chip ${sourceFilter === "online" ? "active" : ""}`}
                                     onClick={() => setSourceFilter("online")}
                                   >
-                                    <span>🌐 Online</span>
+                                    <KaraokeNerdsIcon size={16} />
+                                    <span>Online</span>
                                   </button>
                                 )}
                                 {karafunEnabled && (

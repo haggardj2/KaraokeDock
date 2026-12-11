@@ -158,6 +158,7 @@ button.danger {
 body.requests-closed .top-actions,
 body.requests-closed .page-tabs,
 body.requests-closed .search-toolbar,
+body.requests-closed .search-filters,
 body.requests-closed #searchPage,
 body.requests-closed #artistPage,
 body.requests-closed #songPage,
@@ -495,9 +496,95 @@ body:not(.requests-closed) #closedPage {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 10%, transparent);
 }
 
+.search-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
 .search-wrapper {
   position: relative;
+  flex: 1;
+  min-width: 0;
   margin-bottom: 12px;
+}
+
+.filter-toggle,
+.filter-chip {
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
+  border-radius: 16px;
+}
+
+.filter-toggle.active {
+  border-color: var(--color-border-focus, var(--color-accent));
+  color: var(--color-accent);
+}
+
+.search-filters {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-bg-secondary);
+}
+
+.search-filters[hidden] {
+  display: none;
+}
+
+.filter-label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.filter-chip[hidden] {
+  display: none;
+}
+
+.filter-chip.active {
+  border-color: var(--color-border-focus, var(--color-accent));
+  background: var(--color-accent);
+  color: var(--color-on-accent, #fff);
+}
+
+.filter-chip:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .search-input {
@@ -704,6 +791,35 @@ body:not(.requests-closed) #closedPage {
 .meta-tag.brand {
   background: color-mix(in srgb, var(--color-accent-2) 20%, transparent);
   color: var(--color-accent-text);
+}
+
+/* KaraFun songs are tagged with KaraFun's logo, as in the web app's Requests page. */
+.meta-tag.karafun {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  background: color-mix(in srgb, #e20d83 14%, var(--color-bg-primary));
+}
+
+.karafun-logo {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* The KaraFun chip takes the selected chip's text colour, as in the web app. */
+.filter-chip.active .karafun-logo {
+  fill: currentColor;
+}
+
+.source-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.karaoke-nerds-icon {
+  border-radius: 50%;
 }
 
 .action-menu-button {

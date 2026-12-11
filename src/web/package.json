@@ -1,6 +1,6 @@
 {
   "name": "karaoke-web",
-  "version": "4.2.1",
+  "version": "4.2.2",
   "private": true,
   "engines": {
     "node": "^22.23.4 || ^24.22.1 || ^26.12.1"
@@ -16,6 +16,8 @@
     "start": "node server.js"
   },
   "dependencies": {
+    "butterchurn": "^2.6.7",
+    "butterchurn-presets": "^2.4.7",
     "croppie": "2.6.5",
     "express": "^5.3.0",
     "qrcode.react": "^4.2.0",

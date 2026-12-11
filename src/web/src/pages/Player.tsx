@@ -32,7 +32,8 @@ import {
   QItem,
   RotationScrollerSinger,
 } from "./player/helpers";
-import { keepPlayerScreenAwake } from "../playerWakeLock";
+import { keepPlayerScreenAwake, type WakeLockNotice } from "../playerWakeLock";
+import { canPlaySoundWithoutTap } from "../playerSound";
 import { resolvePlayerTheme, themeCssVars } from "../theme";
 import PlayerBackground from "./player/PlayerBackground";
 import PlayerOverlay from "./player/PlayerOverlay";
@@ -42,6 +43,8 @@ import { useBreakMusicPlayer } from "./player/useBreakMusicPlayer";
 import { usePlayerBackground } from "./player/usePlayerBackground";
 
 
+
+const WAKE_LOCK_DISMISS_KEY = "karaokedock.player.wakeLockNoticeDismissed";
 export default function Player() {
   const [queue, setQueue] = useState<QItem[]>([]);
   const [now, setNow] = useState<QItem | null>(null);
@@ -75,7 +78,14 @@ export default function Player() {
   const [overlaySettings, setOverlaySettings] = useState<OverlaySettings>(
     DEFAULT_OVERLAY_SETTINGS,
   );
-  const [wakeLockMessage, setWakeLockMessage] = useState<string | null>(null);
+  const [wakeLockNotice, setWakeLockNotice] = useState<WakeLockNotice>(null);
+  // The browser blocks sound until the page is tapped (typical for a Player opened in a browser
+  // over the network); one tap then starts the break music, the visualizer and the keep-awake.
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  // A notice that cannot be fixed from here (plain HTTP) can be hidden for good on this display.
+  const [wakeLockDismissed, setWakeLockDismissed] = useState(() => {
+    try { return localStorage.getItem(WAKE_LOCK_DISMISS_KEY) === "1"; } catch { return false; }
+  });
   const wakeLockRef = useRef<ReturnType<typeof keepPlayerScreenAwake> | null>(null);
   const [requestsUrl, setRequestsUrl] = useState(getDefaultRequestsUrl);
   // Colours follow the venue's Request Page Theme (dark themes only; see resolvePlayerTheme).
@@ -121,9 +131,14 @@ export default function Player() {
   }, [!!now]);
 
   useEffect(() => {
-    const wakeLock = keepPlayerScreenAwake(setWakeLockMessage);
+    let cancelled = false;
+    void canPlaySoundWithoutTap().then((allowed) => {
+      if (!cancelled && !allowed) setSoundBlocked(true);
+    });
+    const wakeLock = keepPlayerScreenAwake(setWakeLockNotice);
     wakeLockRef.current = wakeLock;
     return () => {
+      cancelled = true;
       wakeLockRef.current = null;
       wakeLock.dispose();
     };
@@ -918,10 +933,38 @@ export default function Player() {
   );
 
   // Render the overlay (shown always, unless visibility is false)
-  const renderWakeLockNotice = () => wakeLockMessage && (
+  // The first tap or key press, while it still counts as a gesture, starts everything that waits
+  // for one. The visualizer listens for the same gesture to connect to the break music.
+  useEffect(() => {
+    if (!soundBlocked) return;
+    const events = ["pointerdown", "keydown", "touchstart"] as const;
+    const onGesture = () => {
+      breakPlaybackRef.current?.resumeAfterGesture();
+      wakeLockRef.current?.retry();
+      setSoundBlocked(false);
+    };
+    for (const name of events) window.addEventListener(name, onGesture, { capture: true, once: true });
+    return () => {
+      for (const name of events) window.removeEventListener(name, onGesture, { capture: true });
+    };
+  }, [soundBlocked, breakPlaybackRef]);
+
+  const dismissWakeLockNotice = () => {
+    setWakeLockDismissed(true);
+    try { localStorage.setItem(WAKE_LOCK_DISMISS_KEY, "1"); } catch { /* private mode */ }
+  };
+  const renderWakeLockNotice = () => soundBlocked ? (
     <div role="status" className="player-wake-lock-notice">
-      {wakeLockMessage}{" "}
-      <button type="button" onClick={() => wakeLockRef.current?.retry()}>Keep screen awake</button>
+      Tap the screen to turn on sound{wakeLockNotice?.canRetry ? " and keep it awake" : ""}.
+    </div>
+  ) : wakeLockNotice && !(wakeLockDismissed && !wakeLockNotice.canRetry) && (
+    <div role="status" className="player-wake-lock-notice">
+      {wakeLockNotice.message}{" "}
+      {wakeLockNotice.canRetry ? (
+        <button type="button" onClick={() => wakeLockRef.current?.retry()}>Keep screen awake</button>
+      ) : (
+        <button type="button" onClick={dismissWakeLockNotice}>Don't show again</button>
+      )}
     </div>
   );
 
@@ -985,6 +1028,8 @@ export default function Player() {
           error={backgroundSettingsError}
           slideIndex={playerBackgroundSlideIndex}
           onRetry={() => void refreshPlayerBackground()}
+          audioRef={breakAudioRef}
+          showVisualizer
         />
           {renderWakeLockNotice()}
           {/* Show waiting screen - queue is displayed in the roller overlay */}

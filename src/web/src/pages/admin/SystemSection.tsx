@@ -28,6 +28,8 @@ export default function SystemSection({ admin }: { admin: AdminState }) {
     setBackgroundDownloadScanEnabled,
     backgroundBreakMusicScanEnabled,
     setBackgroundBreakMusicScanEnabled,
+    durationMarkFailedBad,
+    setDurationMarkFailedBad,
     requestAcceptance,
     localLibraryEnabled,
     externalLibraryEnabled,
@@ -48,6 +50,7 @@ export default function SystemSection({ admin }: { admin: AdminState }) {
     handleLocalBrowseToggle,
     handleAllowDownloadsToggle,
     handleLogLevelChange,
+    downloadServerLog,
     openDownloadBrowser,
     openImageUploadsBrowser,
     scanDownloadLocation,
@@ -366,6 +369,21 @@ export default function SystemSection({ admin }: { admin: AdminState }) {
                     />
                     <span style={{ fontSize: 14 }}>Enable duration processing task</span>
                   </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: 26, cursor: backgroundTasksEnabled ? "pointer" : "not-allowed", opacity: backgroundTasksEnabled ? 1 : 0.6 }}>
+                    <input
+                      type="checkbox"
+                      checked={durationMarkFailedBad}
+                      onChange={(e) => handleSpecificBackgroundTaskToggle(
+                        "admin.duration_mark_failed_bad",
+                        e.target.checked,
+                        setDurationMarkFailedBad,
+                        "Marking unreadable tracks as bad"
+                      )}
+                      disabled={!auth.sessionToken || !auth.isLoggedIn || !backgroundTasksEnabled}
+                      style={{ width: 18, height: 18 }}
+                    />
+                    <span style={{ fontSize: 14 }}>Mark tracks that fail duration processing as bad tracks</span>
+                  </label>
                   <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
                     <input
                       type="checkbox"
@@ -413,7 +431,7 @@ export default function SystemSection({ admin }: { admin: AdminState }) {
                   </label>
                 </div>
                 <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
-                  Each task runs independently in the background. Duration processing fills in missing track lengths, while the scan tasks periodically look for new or removed files in the configured media, download, and break music folders.
+                  Each task runs independently in the background. Duration processing fills in missing track lengths and can mark tracks whose media cannot be read, or whose YouTube video was removed, as bad tracks (review them in Bad Tracks), while the scan tasks periodically look for new or removed files in the configured media, download, and break music folders.
                 </p>
               </div>
 
@@ -439,7 +457,18 @@ export default function SystemSection({ admin }: { admin: AdminState }) {
                     <option value="info">info</option>
                     <option value="verbose">verbose</option>
                   </select>
+                  <button
+                    className="btn ghost"
+                    type="button"
+                    onClick={downloadServerLog}
+                    disabled={!auth.sessionToken || !auth.isLoggedIn}
+                  >
+                    <MaterialIcon name="download" style={{ fontSize: 18, verticalAlign: 'text-bottom', marginRight: 6 }} />Download log
+                  </button>
                 </div>
+                <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
+                  Downloads the last 5,000 lines the server has written since it started.
+                </p>
               </div>
               </div>
             </div>

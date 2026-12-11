@@ -51,7 +51,8 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - "${KARAOKE_PATH}:/media/karaoke:ro"
+      # Read/write so hosts can rename or delete bad tracks; add :ro to keep the library read-only.
+      - "${KARAOKE_PATH}:/media/karaoke"
       - "${DOWNLOADS_PATH}:/media/downloads"
       - "${BREAKMUSIC_PATH}:/media/breakmusic:ro"
       - "${IMAGES_PATH}:/media/images"

@@ -37,8 +37,8 @@ Keep downloads, uploaded images, exported playlists, and PostgreSQL data on pers
   <Config Name="WebUI Port" Target="5173" Default="5173" Mode="tcp"
     Description="Host port for the web interface, API, and WebSocket connections. Only one app port is needed."
     Type="Port" Display="always" Required="true" Mask="false">5173</Config>
-  <Config Name="Karaoke Tracks" Target="/media/karaoke" Default="/mnt/user/karaoke/Karaoke Tracks" Mode="ro"
-    Description="Karaoke media, mounted read-only. Add /media/karaoke as a library in Admin. Supports MP4, ZIP CDG+MP3, and loose CDG+MP3 pairs."
+  <Config Name="Karaoke Tracks" Target="/media/karaoke" Default="/mnt/user/karaoke/Karaoke Tracks" Mode="rw"
+    Description="Karaoke media. Add /media/karaoke as a library in Admin. Supports MP4, ZIP CDG+MP3, and loose CDG+MP3 pairs. Read/write lets hosts rename badly named files and admins delete bad tracks; set it to read-only to turn that off."
     Type="Path" Display="always" Required="true" Mask="false" />
   <Config Name="Downloads" Target="/media/downloads" Default="/mnt/user/karaoke/downloads" Mode="rw"
     Description="Persistent writable folder for downloaded/imported tracks. Must be writable by the container."

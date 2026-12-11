@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import MaterialIcon from "../../components/MaterialIcon";
 import type { AdminState } from "./useAdmin";
+import KarafunCatalogCard from "./KarafunCatalogCard";
 
 type KarafunStatus =
   | {
@@ -31,7 +32,7 @@ const EMPTY_CONFIG: KarafunAdminConfig = {
 };
 
 export default function KaraFunSection({ admin }: { admin: AdminState }) {
-  const { auth, activeSection } = admin;
+  const { auth, activeSection, stationMode } = admin;
   const [config, setConfig] = useState<KarafunAdminConfig>(EMPTY_CONFIG);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -228,6 +229,10 @@ export default function KaraFunSection({ admin }: { admin: AdminState }) {
           instead. That fallback needs Ogg Vorbis support (Chrome, Edge, Firefox and the
           Android Player app; not Safari).
         </p>
+
+        {auth.sessionToken && (
+          <KarafunCatalogCard sessionToken={auth.sessionToken} canRefresh={Boolean(config.username && config.hasPassword)} stationMode={stationMode} />
+        )}
       </div>
     </div>
   );

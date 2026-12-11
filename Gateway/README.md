@@ -93,6 +93,7 @@ Large Station libraries may be sent in multiple chunks with the same `syncId`. T
   "settings": {
     "libraries.local_enabled": true,
     "libraries.external_enabled": true,
+    "libraries.karafun_enabled": false,
     "requests.acceptance": "local",
     "requests.local_browse_enabled": true
   }
@@ -100,6 +101,32 @@ Large Station libraries may be sent in multiple chunks with the same `syncId`. T
 ```
 
 The Gateway enforces these Station rules for public search and request submission.
+
+### KaraFun catalog sync
+
+Station downloads the KaraFun song list with its own KaraFun account (about once a
+week) and sends it here, so singers can search KaraFun songs without the Gateway
+holding KaraFun credentials. Songs are sent in chunks of one sync; the last chunk
+removes songs that sync left out and records `version`, which
+`GET /api/station/status` reports as `karafunCatalogVersion` so Station only sends
+a changed catalog. KaraFun results appear in search when
+`libraries.karafun_enabled` is on, with ids `karafun:<song id>`; Station prepares a
+requested KaraFun song by that id.
+
+```http
+PUT /api/station/karafun-catalog
+Content-Type: application/json
+
+{
+  "syncId": "karafun-1733936443188-…",
+  "version": "2026-12-11T17:40:43.188Z:93394",
+  "chunkIndex": 0,
+  "chunkCount": 47,
+  "songs": [
+    { "id": 10001, "title": "Rocky Raccoon", "artist": "The Beatles", "year": 1968, "durationSec": 217, "explicit": false }
+  ]
+}
+```
 
 ### Pull pending singer requests
 

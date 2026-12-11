@@ -69,6 +69,33 @@ async function updateSingerNameIfPossible(singerId: bigint, displayName: string,
  *
  * Thread-safe: uses INSERT … ON CONFLICT DO NOTHING + SELECT fallback.
  */
+/**
+ * A remote (Gateway) singer whose profile is new to Station may take over a Station singer with
+ * the same name when that singer is not active: nothing queued or playing, and not linked to a
+ * signed-in account. The Station singer keeps its id and history and adopts the Gateway profile
+ * id, so the name stays protected from anyone using it while its owner is in the queue.
+ * Returns the claimed singer id, or null when nothing was claimed.
+ */
+export async function claimInactiveSingerName(displayName: string, singerUuid: string): Promise<bigint | null> {
+  const publicUuid = normalizeSingerUuid(singerUuid);
+  if (!publicUuid) return null;
+  const trimmed = displayName.trim().replace(/\s+/g, ' ') || displayName;
+  const norm = normalizeSingerName(trimmed);
+  if (!norm) return null;
+  const claimed = await query<{ id: string }>(
+    `UPDATE singers s
+        SET public_uuid = $1
+      WHERE s.normalized_name = $2
+        AND s.public_uuid <> $1
+        AND NOT EXISTS (SELECT 1 FROM singers other WHERE other.public_uuid = $1)
+        AND NOT EXISTS (SELECT 1 FROM queue q WHERE q.singer_id = s.id AND q.status IN ('queued', 'playing'))
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.singer_id = s.id)
+      RETURNING s.id`,
+    [publicUuid, norm],
+  );
+  return claimed.rows.length ? BigInt(claimed.rows[0].id) : null;
+}
+
 export async function findOrCreateSinger(displayName: string, singerUuid?: string | null): Promise<SingerRow> {
   const trimmed = displayName.trim().replace(/\s+/g, ' ') || displayName;
   const norm = normalizeSingerName(trimmed);

@@ -1,6 +1,8 @@
-// Encrypted backups of the whole database (with uploaded images) or of just the settings.
+// Backups of the whole database (with uploaded images) or of just the settings, encrypted or not.
 //
 // File layout: "KDBACKUP\n" + one line of JSON header + "\n" + AES-256-GCM ciphertext + 16-byte tag.
+// An unencrypted backup (the admin left "Encrypt" off) has kdf and cipher "none" and its body is
+// the gzipped payload itself.
 // The header (kind, date, KDF parameters, IV) is readable without the passphrase, and is
 // authenticated as additional data so it cannot be altered or swapped onto another backup.
 // Manual backups derive the key from the admin's passphrase via scrypt (nothing secret is stored);
@@ -38,8 +40,8 @@ export type BackupHeader = {
   kind: BackupKind;
   createdAt: string;
   appVersion: string;
-  kdf: { name: 'scrypt'; N: number; r: number; p: number; salt: string } | { name: 'keyfile'; keyId: string };
-  cipher: { name: 'aes-256-gcm'; iv: string };
+  kdf: { name: 'scrypt'; N: number; r: number; p: number; salt: string } | { name: 'keyfile'; keyId: string } | { name: 'none' };
+  cipher: { name: 'aes-256-gcm'; iv: string } | { name: 'none' };
 };
 
 // jsonText lists json/jsonb columns exported as text: a JSON null and an empty (SQL NULL)
@@ -88,7 +90,13 @@ async function deriveKey(passphrase: string, kdf: ScryptKdf): Promise<Buffer> {
   });
 }
 
-async function seal(header: BackupHeader, key: Buffer, payload: unknown): Promise<Buffer> {
+export function isEncryptedBackup(header: BackupHeader): boolean {
+  return header.cipher.name !== 'none';
+}
+
+type EncryptedHeader = BackupHeader & { cipher: { name: 'aes-256-gcm'; iv: string } };
+
+async function seal(header: EncryptedHeader, key: Buffer, payload: unknown): Promise<Buffer> {
   const headerLine = Buffer.from(`${JSON.stringify(header)}\n`);
   const cipher = createCipheriv('aes-256-gcm', key, Buffer.from(header.cipher.iv, 'base64'));
   cipher.setAAD(headerLine);
@@ -97,7 +105,7 @@ async function seal(header: BackupHeader, key: Buffer, payload: unknown): Promis
   return Buffer.concat([MAGIC, headerLine, ciphertext, cipher.getAuthTag()]);
 }
 
-function newHeader(kind: BackupKind, kdf: BackupHeader['kdf'], options: { appVersion: string; now?: Date }): BackupHeader {
+function newHeader(kind: BackupKind, kdf: BackupHeader['kdf'], options: { appVersion: string; now?: Date }): EncryptedHeader {
   return {
     format: 'karaokedock-backup',
     version: 1,
@@ -117,6 +125,30 @@ export async function encryptBackup(
 ): Promise<Buffer> {
   const header = newHeader(kind, { name: 'scrypt', ...(options.kdf ?? DEFAULT_KDF), salt: randomBytes(16).toString('base64') }, options);
   return seal(header, await deriveKey(passphrase, header.kdf as ScryptKdf), payload);
+}
+
+// A backup the admin chose not to encrypt: readable by anyone who has the file.
+export async function packPlainBackup(kind: BackupKind, payload: unknown, options: { appVersion: string; now?: Date }): Promise<Buffer> {
+  const header: BackupHeader = {
+    format: 'karaokedock-backup',
+    version: 1,
+    kind,
+    createdAt: (options.now ?? new Date()).toISOString(),
+    appVersion: options.appVersion,
+    kdf: { name: 'none' },
+    cipher: { name: 'none' },
+  };
+  return Buffer.concat([MAGIC, Buffer.from(`${JSON.stringify(header)}\n`), await gzip(Buffer.from(JSON.stringify(payload)))]);
+}
+
+export async function readPlainBackup(file: Buffer): Promise<{ header: BackupHeader; payload: unknown }> {
+  const { header, body } = readBackupHeader(file);
+  if (isEncryptedBackup(header)) throw new BackupError('This backup is encrypted. Enter its passphrase.');
+  try {
+    return { header, payload: JSON.parse((await gunzip(body)).toString('utf8')) };
+  } catch {
+    throw new BackupError('The backup file is damaged.');
+  }
 }
 
 export async function encryptBackupWithKey(kind: BackupKind, payload: unknown, key: Buffer, options: { appVersion: string; now?: Date }) {
@@ -141,18 +173,20 @@ export function readBackupHeader(file: Buffer): { header: BackupHeader; headerLi
   const scryptOk = kdf?.name === 'scrypt' && Number.isInteger(kdf.N) && kdf.N >= MIN_KDF_N && kdf.N <= MAX_KDF_N &&
     (kdf.N & (kdf.N - 1)) === 0 && kdf.r === 8 && Number.isInteger(kdf.p) && kdf.p >= 1 && kdf.p <= 4 && typeof kdf.salt === 'string';
   const keyfileOk = kdf?.name === 'keyfile' && typeof kdf.keyId === 'string';
+  const encryptedOk = (scryptOk || keyfileOk) && cipher?.name === 'aes-256-gcm' && typeof cipher.iv === 'string';
+  const plainOk = kdf?.name === 'none' && cipher?.name === 'none';
   if (header?.format !== 'karaokedock-backup' || header.version !== 1 ||
-      (header.kind !== 'database' && header.kind !== 'settings') ||
-      !(scryptOk || keyfileOk) || cipher?.name !== 'aes-256-gcm' || typeof cipher.iv !== 'string') {
+      (header.kind !== 'database' && header.kind !== 'settings') || !(encryptedOk || plainOk)) {
     throw new BackupError('This backup was made by a different version of KaraokeDock and cannot be read.');
   }
   const body = file.subarray(end + 1);
-  if (body.length < TAG_BYTES) throw new BackupError('The backup file is damaged.');
+  if (body.length < (plainOk ? 1 : TAG_BYTES)) throw new BackupError('The backup file is damaged.');
   return { header, headerLine, body };
 }
 
 export async function decryptBackup(file: Buffer, passphrase: string): Promise<{ header: BackupHeader; payload: unknown }> {
   const { header } = readBackupHeader(file);
+  if (header.kdf.name === 'none') return readPlainBackup(file);
   if (header.kdf.name !== 'scrypt') {
     throw new BackupError('This is an automatic snapshot. Restore it from the Automatic snapshots card on the server that made it.');
   }
@@ -170,6 +204,7 @@ export async function decryptBackupWithKey(file: Buffer, key: Buffer): Promise<{
 
 async function open(file: Buffer, key: Buffer, failure: string): Promise<{ header: BackupHeader; payload: unknown }> {
   const { header, headerLine, body } = readBackupHeader(file);
+  if (header.cipher.name !== 'aes-256-gcm') throw new BackupError(failure);
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(header.cipher.iv, 'base64'));
   decipher.setAAD(headerLine);
   decipher.setAuthTag(body.subarray(body.length - TAG_BYTES));

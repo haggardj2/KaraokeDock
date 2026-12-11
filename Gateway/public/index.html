@@ -70,6 +70,36 @@
             <input id="searchInput" class="search-input" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search songs" placeholder="Search local library & Online…" />
             <button id="clearSearchButton" class="search-clear" type="button" aria-label="Clear search" title="Clear search">×</button>
           </div>
+          <button id="filterToggle" class="filter-toggle" type="button" aria-label="Toggle filters" aria-expanded="false" aria-controls="searchFilters" title="Filters"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></button>
+        </div>
+
+        <!-- Same filters as the Station's Requests page. -->
+        <div id="searchFilters" class="search-filters" hidden>
+          <div id="sourceFilterGroup" class="filter-group">
+            <span class="filter-label">Source</span>
+            <div class="filter-chips" data-filter="source">
+              <button class="filter-chip active" type="button" data-value="all">All</button>
+              <button class="filter-chip" type="button" data-value="local"><svg class="source-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h3.6l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M13.5 15.4V10l3 .9"/><circle cx="11.9" cy="15.4" r="1.6"/></svg><span>Local</span></button>
+              <button class="filter-chip" type="button" data-value="online"><img class="source-icon karaoke-nerds-icon" src="/karaoke-nerds.png" alt="" width="16" height="16"><span>Online</span></button>
+              <button class="filter-chip" type="button" data-value="karafun" aria-label="KaraFun" hidden></button>
+            </div>
+          </div>
+          <div class="filter-group">
+            <span class="filter-label">Search In</span>
+            <div class="filter-chips" data-filter="field">
+              <button class="filter-chip active" type="button" data-value="all">All</button>
+              <button class="filter-chip" type="button" data-value="artist">Artist</button>
+              <button class="filter-chip" type="button" data-value="title">Song Title</button>
+            </div>
+          </div>
+          <div class="filter-group">
+            <span class="filter-label">Format</span>
+            <div class="filter-chips" data-filter="kind">
+              <button class="filter-chip active" type="button" data-value="all">All Formats</button>
+              <button class="filter-chip" type="button" data-value="mp4">🎬 Video</button>
+              <button class="filter-chip" type="button" data-value="cdgmp3">📀 CDG</button>
+            </div>
+          </div>
         </div>
 
         <input id="singerName" autocomplete="name" hidden />

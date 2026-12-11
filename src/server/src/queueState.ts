@@ -152,6 +152,7 @@ export async function getQueueState(): Promise<QueueState> {
       FROM queue q
       JOIN tracks t ON t.id = q.track_id
       LEFT JOIN artists a ON a.id = t.artist_id
+     WHERE q.archived_at IS NULL
      ORDER BY q.position
   `);
 

@@ -42,6 +42,8 @@ type GatewaySettings = {
   externalEnabled: boolean;
   requestAcceptance: 'local' | 'external' | 'disabled';
   localBrowseEnabled: boolean;
+  // KaraFun songs from the catalog copy; off unless Station turns it on.
+  karafunEnabled: boolean;
   stationConnected: boolean;
   // Venue's Request Page Theme from Station; singers can still pick their own.
   theme: 'midnight' | 'stage' | 'daylight';
@@ -210,8 +212,8 @@ function getStationConnected() {
 }
 
 function getGatewaySettings(): GatewaySettings {
-  const rows = db.prepare('SELECT key, value FROM gateway_meta WHERE key IN (?, ?, ?, ?, ?)')
-    .all('libraries.local_enabled', 'libraries.external_enabled', 'requests.acceptance', 'requests.local_browse_enabled', 'requests.theme') as { key: string; value: string }[];
+  const rows = db.prepare('SELECT key, value FROM gateway_meta WHERE key IN (?, ?, ?, ?, ?, ?)')
+    .all('libraries.local_enabled', 'libraries.external_enabled', 'libraries.karafun_enabled', 'requests.acceptance', 'requests.local_browse_enabled', 'requests.theme') as { key: string; value: string }[];
   const values = new Map(rows.map((row) => [row.key, row.value]));
   const boolValue = (key: string, fallback: boolean) => {
     const raw = values.get(key);
@@ -224,14 +226,21 @@ function getGatewaySettings(): GatewaySettings {
     externalEnabled: boolValue('libraries.external_enabled', true),
     requestAcceptance: requestAcceptance === 'external' || requestAcceptance === 'disabled' ? requestAcceptance : 'local',
     localBrowseEnabled: boolValue('requests.local_browse_enabled', true),
+    karafunEnabled: boolValue('libraries.karafun_enabled', false) && hasKarafunCatalog(),
     stationConnected: getStationConnected(),
     theme: REQUEST_THEMES.find((theme) => theme === values.get('requests.theme')) ?? 'midnight',
   };
 }
 
 function requestsAreClosed(settings: GatewaySettings) {
-  return settings.requestAcceptance === 'disabled' || (!settings.localEnabled && !settings.externalEnabled);
+  return settings.requestAcceptance === 'disabled' || (!settings.localEnabled && !settings.externalEnabled && !settings.karafunEnabled);
 }
+
+function hasKarafunCatalog() {
+  return Boolean(db.prepare('SELECT 1 FROM karafun_songs LIMIT 1').get());
+}
+
+const KARAFUN_TRACK_ID = /^karafun:(\d{1,9})$/;
 
 function trackIsExternal(track: { source?: string | null; external_url?: string | null; station_track_id?: string | null }) {
   return Boolean(track.external_url) || (track.source != null && track.source !== 'local') || String(track.station_track_id || '').startsWith('external:');
@@ -248,6 +257,49 @@ function trackSelectSql() {
     t.source,
     t.external_url AS externalUrl
   `;
+}
+
+// Search results from the KaraFun catalog copy, shaped like library tracks.
+function searchKarafunCatalog(q: string, field: string, limit: number) {
+  const select = `
+    'karafun:' || k.song_id AS id, k.title, k.artist, 'KaraFun' AS discId, 'karafun' AS kind,
+    k.duration_ms AS durationMs, 'karafun' AS source, 'karafun:' || k.song_id AS externalUrl, k.explicit
+  `;
+  const ftsQuery = tokenizeFtsQuery(q.replace(/['’]/g, ''));
+  if (ftsQuery) {
+    const column = field === 'artist' ? 'artist : ' : field === 'title' ? 'title : ' : '';
+    try {
+      return db.prepare(`
+        SELECT ${select}
+          FROM karafun_fts f
+          JOIN karafun_songs k ON k.song_id = f.rowid
+         WHERE karafun_fts MATCH ?
+         ORDER BY bm25(karafun_fts), LOWER(COALESCE(k.artist, '')), LOWER(k.title)
+         LIMIT ?
+      `).all(column ? `${column}(${ftsQuery})` : ftsQuery, limit) as any[];
+    } catch {
+      // Fall through to a plain substring match.
+    }
+  }
+  const like = `%${q.toLowerCase()}%`;
+  const where = field === 'artist'
+    ? "LOWER(COALESCE(k.artist, '')) LIKE ?"
+    : field === 'title'
+      ? 'LOWER(k.title) LIKE ?'
+      : "(LOWER(k.title) LIKE ? OR LOWER(COALESCE(k.artist, '')) LIKE ?)";
+  return db.prepare(`
+    SELECT ${select} FROM karafun_songs k
+     WHERE ${where}
+     ORDER BY LOWER(COALESCE(k.artist, '')), LOWER(k.title)
+     LIMIT ?
+  `).all(...(field === 'all' ? [like, like] : [like]), limit) as any[];
+}
+
+// The Source filter on the catalog copy: synced online tracks count as Online.
+function catalogSourceClause(source: 'all' | 'local' | 'online', alias = 't') {
+  if (source === 'local') return ` AND (COALESCE(${alias}.external_url, '') = '' AND COALESCE(${alias}.source, 'local') = 'local')`;
+  if (source === 'online') return ` AND (COALESCE(${alias}.external_url, '') <> '' OR COALESCE(${alias}.source, 'local') <> 'local')`;
+  return '';
 }
 
 function catalogAvailabilityClause(settings: GatewaySettings, alias = 't', browse = false) {
@@ -330,6 +382,7 @@ function singerHistoryRows(name: string, singerUuid: string | null) {
     SELECT t.title,
            t.artist,
            r.status,
+           r.error,
            r.key_adjustment AS keyAdjustment,
            r.created_at AS requestedAt,
            r.completed_at AS completedAt,
@@ -390,6 +443,7 @@ function singerHistoryRows(name: string, singerUuid: string | null) {
         title: row.title,
         artist: row.artist,
         status: row.status || 'imported',
+        error: row.status === 'rejected' && row.error ? String(row.error) : undefined,
         keyAdjustment: Number(row.keyAdjustment ?? 0),
         requestedAt: row.requestedAt || null,
         completedAt: row.completedAt || null,
@@ -401,9 +455,13 @@ function singerHistoryRows(name: string, singerUuid: string | null) {
     .sort((a, b) => String(b.completedAt || b.requestedAt || '').localeCompare(String(a.completedAt || a.requestedAt || '')));
 }
 
-function ensureRequestsAllowed(settings: GatewaySettings, external: boolean) {
+function ensureRequestsAllowed(settings: GatewaySettings, external: boolean, karafun = false) {
   if (requestsAreClosed(settings)) {
     throw Object.assign(new Error('Requests are currently disabled'), { status: 403 });
+  }
+  if (karafun) {
+    if (!settings.karafunEnabled) throw Object.assign(new Error('KaraFun requests are currently disabled'), { status: 403 });
+    return;
   }
   if (!external && (!settings.localEnabled || settings.requestAcceptance === 'external')) {
     throw Object.assign(new Error('Local library requests are currently disabled'), { status: 403 });
@@ -460,6 +518,9 @@ app.get('/api/search', asyncHandler(async (req, res) => {
   const q = normalizeString(req.query.q, 200);
   const kind = normalizeNullableString(req.query.kind, 50);
   const field = normalizeString(req.query.field || 'all', 20);
+  // 'local' or 'online' limits results to one catalog, like the Station's Requests page filter.
+  const sourceParam = normalizeString(req.query.source || 'all', 20);
+  const source = sourceParam === 'local' || sourceParam === 'online' || sourceParam === 'karafun' ? sourceParam : 'all';
   const limit = Math.min(Math.max(Number(req.query.limit || 2000), 1), 2000);
   const settings = getGatewaySettings();
 
@@ -480,14 +541,17 @@ app.get('/api/search', asyncHandler(async (req, res) => {
 
   const combinedRows: any[] = [];
 
-  if (settings.localEnabled || settings.externalEnabled) {
+  if ((settings.localEnabled || settings.externalEnabled) && source !== 'karafun') {
     const params: unknown[] = [];
     let kindClause = '';
     if (kind) {
       params.push(kind);
       kindClause = 'AND t.kind = ?';
     }
-    const availabilityClause = catalogAvailabilityClause(settings);
+    // KaraFun songs Station already played are in the library sync too; the catalog copy below
+    // lists them, so they're left out here to avoid duplicates.
+    const availabilityClause = catalogAvailabilityClause(settings) + catalogSourceClause(source as 'all' | 'local' | 'online')
+      + " AND COALESCE(t.source, 'local') <> 'karafun'";
 
     let localRows: any[] | null = null;
     const ftsQuery = tokenizeFtsQuery(q);
@@ -531,7 +595,11 @@ app.get('/api/search', asyncHandler(async (req, res) => {
     combinedRows.push(...localRows);
   }
 
-  if (settings.externalEnabled && field !== 'artist' && !kind) {
+  if (settings.karafunEnabled && !kind && (source === 'all' || source === 'karafun')) {
+    combinedRows.push(...searchKarafunCatalog(q, field, limit));
+  }
+
+  if (settings.externalEnabled && field !== 'artist' && !kind && (source === 'all' || source === 'online')) {
     const externalRows = (await searchKaraokeNerds(q)).map((track) => ({
       id: externalTrackId(track.url),
       title: track.title,
@@ -701,7 +769,22 @@ app.post('/api/requests', asyncHandler((req, res) => {
     | { id: number; station_track_id: string; title: string; artist: string | null; source: string | null; external_url: string | null }
     | undefined;
 
-  if (!track && external) {
+  const karafunSongId = KARAFUN_TRACK_ID.exec(stationTrackId)?.[1];
+  if (!track && karafunSongId) {
+    const song = db.prepare('SELECT song_id, title, artist, duration_ms FROM karafun_songs WHERE song_id = ?').get(Number(karafunSongId)) as
+      | { song_id: number; title: string; artist: string | null; duration_ms: number | null }
+      | undefined;
+    if (!song) {
+      res.status(404).json({ error: 'Track not found' });
+      return;
+    }
+    db.prepare(`
+      INSERT INTO tracks(station_track_id, title, artist, disc_id, kind, duration_ms, source, external_url, updated_at)
+      VALUES (?, ?, ?, 'KaraFun', 'karafun', ?, 'karafun', ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(station_track_id) DO NOTHING
+    `).run(stationTrackId, song.title, song.artist, song.duration_ms, stationTrackId);
+    track = db.prepare('SELECT id, station_track_id, title, artist, source, external_url FROM tracks WHERE station_track_id = ?').get(stationTrackId) as any;
+  } else if (!track && external) {
     const title = normalizeString(external.title, 300);
     const artist = normalizeNullableString(external.artist, 300);
     const url = normalizeString(external.url || external.externalUrl, 1000);
@@ -733,7 +816,7 @@ app.post('/api/requests', asyncHandler((req, res) => {
     return;
   }
 
-  ensureRequestsAllowed(settings, trackIsExternal(track));
+  ensureRequestsAllowed(settings, trackIsExternal(track), track.source === 'karafun');
 
   const duplicate = db.prepare(`
     SELECT id FROM requests
@@ -1163,6 +1246,7 @@ app.put('/api/station/settings', requireStationToken, (req, res) => {
   const allowedKeys = new Set([
     'libraries.local_enabled',
     'libraries.external_enabled',
+    'libraries.karafun_enabled',
     'requests.acceptance',
     'requests.local_browse_enabled',
     'requests.theme',
@@ -1209,8 +1293,9 @@ app.put('/api/station/catalog', requireStationToken, asyncHandler((req, res) => 
       last_sync_id = excluded.last_sync_id,
       updated_at = CURRENT_TIMESTAMP
   `);
-  const deleteMissing = db.prepare(`DELETE FROM tracks WHERE station_track_id NOT LIKE 'external:%' AND station_track_id NOT IN (SELECT value FROM json_each(?))`);
-  const deleteMissingForSync = db.prepare(`DELETE FROM tracks WHERE station_track_id NOT LIKE 'external:%' AND COALESCE(last_sync_id, '') <> ?`);
+  // external: and karafun: rows are made by requests here, not by the library sync.
+  const deleteMissing = db.prepare(`DELETE FROM tracks WHERE station_track_id NOT LIKE 'external:%' AND station_track_id NOT LIKE 'karafun:%' AND station_track_id NOT IN (SELECT value FROM json_each(?))`);
+  const deleteMissingForSync = db.prepare(`DELETE FROM tracks WHERE station_track_id NOT LIKE 'external:%' AND station_track_id NOT LIKE 'karafun:%' AND COALESCE(last_sync_id, '') <> ?`);
 
   const result = db.transaction(() => {
     let accepted = 0;
@@ -1243,6 +1328,56 @@ app.put('/api/station/catalog', requireStationToken, asyncHandler((req, res) => 
   })();
 
   res.json({ ok: true, received: tracks.length, accepted: result, syncId, complete });
+}));
+
+// KaraFun catalog copy from Station, in chunks of one sync. The last chunk removes songs that
+// sync didn't include and records its version, which Station compares before sending again.
+app.put('/api/station/karafun-catalog', requireStationToken, asyncHandler((req, res) => {
+  const songs = Array.isArray(req.body?.songs) ? req.body.songs as Record<string, unknown>[] : null;
+  const syncId = normalizeString(req.body?.syncId, 120);
+  const version = normalizeString(req.body?.version, 120);
+  const chunkIndex = Number(req.body?.chunkIndex);
+  const chunkCount = Number(req.body?.chunkCount);
+  if (!songs || !syncId || !version || !Number.isInteger(chunkIndex) || !Number.isInteger(chunkCount) || chunkIndex < 0 || chunkIndex >= chunkCount) {
+    res.status(400).json({ error: 'songs, syncId, version, chunkIndex and chunkCount are required' });
+    return;
+  }
+  const upsert = db.prepare(`
+    INSERT INTO karafun_songs(song_id, title, artist, year, duration_ms, explicit, last_sync_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(song_id) DO UPDATE SET
+      title = excluded.title, artist = excluded.artist, year = excluded.year,
+      duration_ms = excluded.duration_ms, explicit = excluded.explicit, last_sync_id = excluded.last_sync_id
+  `);
+  const complete = chunkIndex === chunkCount - 1;
+  const result = db.transaction(() => {
+    let accepted = 0;
+    for (const song of songs) {
+      const id = Number(song.id);
+      const title = normalizeString(song.title, 300);
+      if (!Number.isSafeInteger(id) || id <= 0 || !title) continue;
+      const year = Number(song.year);
+      const durationSec = Number(song.durationSec);
+      upsert.run(
+        id,
+        title,
+        normalizeNullableString(song.artist, 300),
+        Number.isInteger(year) && year > 0 ? year : null,
+        Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec * 1000) : null,
+        song.explicit === true ? 1 : 0,
+        syncId,
+      );
+      accepted++;
+    }
+    let removed = 0;
+    if (complete) {
+      removed = db.prepare('DELETE FROM karafun_songs WHERE COALESCE(last_sync_id, \'\') <> ?').run(syncId).changes;
+      setMeta(db, 'karafunCatalogVersion', version);
+      setMeta(db, 'karafunCatalogSyncedAt', new Date().toISOString());
+    }
+    return { accepted, removed };
+  })();
+  res.json({ ok: true, received: songs.length, ...result, complete });
 }));
 
 app.get('/api/station/requests/pending', requireStationToken, (req, res) => {
@@ -1456,6 +1591,7 @@ app.get('/api/station/status', requireStationToken, (_req, res) => {
   const counts = db.prepare(`
     SELECT
       (SELECT COUNT(*) FROM tracks) AS tracks,
+      (SELECT COUNT(*) FROM karafun_songs) AS karafunSongs,
       (SELECT COUNT(*) FROM requests WHERE status = 'pending') AS pendingRequests,
       (SELECT COUNT(*) FROM queue_items) AS queueItems
   `).get() as { tracks: number; pendingRequests: number; queueItems: number };

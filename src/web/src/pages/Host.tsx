@@ -14,6 +14,7 @@ import HistoryManagerDialog from './host/HistoryManagerDialog'
 import SingerDialog from './host/SingerDialog'
 import ReplaceSongDialog, { type ReplaceSongTarget } from './host/ReplaceSongDialog'
 import AddSongDialog, { type AddSongPreset } from './host/AddSongDialog'
+import TrackToolsDialog, { type TrackToolsTarget } from '../components/TrackToolsDialog'
 import { useBreakMusic } from './host/useBreakMusic'
 import { usePlayerSettings } from './host/usePlayerSettings'
 import PlayerSettingsDialog from './host/PlayerSettingsDialog'
@@ -44,6 +45,9 @@ export default function Host() {
   const [currentTime, setCurrentTime] = useState(0)
   const [actualDuration, setActualDuration] = useState<number | null>(null)
   const [replacingSong, setReplacingSong] = useState<ReplaceSongTarget | null>(null)
+  const [trackToolsTarget, setTrackToolsTarget] = useState<TrackToolsTarget | null>(null)
+  // Bumped after a track is renamed or marked bad, so open searches refresh.
+  const [trackToolsRevision, setTrackToolsRevision] = useState(0)
   const [showPlayerWindowControl, setShowPlayerWindowControl] = useState(false)
   const [showAccountManagement, setShowAccountManagement] = useState(false)
   const [themeId] = useStaffTheme()
@@ -206,6 +210,22 @@ export default function Host() {
         <span className="material-symbols-rounded" style={{ fontSize: 18, display: 'block' }}>
           contract_edit
         </span>
+      </button>
+    )
+  }
+
+  function renderTrackToolsButton(target: TrackToolsTarget, label = 'Track tools: rename or mark bad') {
+    return (
+      <button
+        className="control-btn"
+        type="button"
+        title={label}
+        aria-label={label}
+        disabled={busy}
+        onClick={(event) => { event.stopPropagation(); setTrackToolsTarget(target) }}
+        style={{ padding: '6px 10px', fontSize: 13, lineHeight: 1 }}
+      >
+        <MaterialIcon name="build" style={{ fontSize: 18, display: 'block' }} />
       </button>
     )
   }
@@ -432,7 +452,7 @@ export default function Host() {
 
   async function clearAll() {
     if (!auth.sessionToken || !auth.canHost) return
-    if (!confirm('⚠️ Clear ALL queues?\n\nThis will remove all songs from the queue AND remove all singers from the rotation. This cannot be undone.')) return
+    if (!confirm('⚠️ Clear ALL queues?\n\nThis will remove all upcoming songs from the queue AND remove all singers from the rotation. Singer history is kept. This cannot be undone.')) return
     setBusy(true)
     try {
       await api('/api/queue/clear', { method:'POST', headers })
@@ -554,6 +574,7 @@ export default function Host() {
               autoPlayDelay={autoPlayDelay}
               busy={busy}
               renderReplaceButton={renderReplaceButton}
+              onTrackTools={setTrackToolsTarget}
               onStop={stop}
               onPlay={playTop}
               onNext={next}
@@ -592,6 +613,7 @@ export default function Host() {
                 setSavingQueueOrder={setSavingQueueOrder}
                 queueOrderSavingRef={queueOrderSavingRef}
                 renderReplaceButton={renderReplaceButton}
+                renderTrackToolsButton={renderTrackToolsButton}
                 onAddSong={(singerId, displayName) => {
                   setManualRequestPreset({ singerId, name: displayName })
                   setShowManualRequest(true)
@@ -634,6 +656,7 @@ export default function Host() {
                 setBusy={setBusy}
                 localLibraryEnabled={localLibraryEnabled}
                 externalLibraryEnabled={externalLibraryEnabled}
+                karafunEnabled={karafunEnabled}
                 allowDownloads={allowDownloads}
                 downloadingTrack={downloadingTrack}
                 downloadVideo={downloadVideo}
@@ -657,7 +680,24 @@ export default function Host() {
                 downloadingTrack={downloadingTrack}
                 downloadVideo={downloadVideo}
                 refreshQueue={refreshQueue}
+                renderTrackToolsButton={renderTrackToolsButton}
+                searchRevision={trackToolsRevision}
                 onClose={() => setShowManualRequest(false)}
+              />
+            )}
+
+            {trackToolsTarget && (
+              <TrackToolsDialog
+                key={'trackId' in trackToolsTarget ? trackToolsTarget.trackId : trackToolsTarget.external.url}
+                target={trackToolsTarget}
+                headers={headers}
+                onClose={() => setTrackToolsTarget(null)}
+                onDone={(message) => {
+                  setTrackToolsTarget(null)
+                  setBanner(message)
+                  setTrackToolsRevision((value) => value + 1)
+                  void refreshQueueViews()
+                }}
               />
             )}
           </>

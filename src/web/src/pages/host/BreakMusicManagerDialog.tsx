@@ -78,6 +78,8 @@ export default function BreakMusicManagerDialog({ breakMusic }: { breakMusic: Br
   const menuRef = useRef<HTMLDivElement | null>(null)
   const libraryListRef = useRef<HTMLDivElement | null>(null)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const librarySearchRef = useRef<HTMLInputElement | null>(null)
+  const [libraryFlash, setLibraryFlash] = useState(false)
   const loadMoreRef = useRef(loadMoreBreakLibrary)
   loadMoreRef.current = loadMoreBreakLibrary
 
@@ -116,6 +118,14 @@ export default function BreakMusicManagerDialog({ breakMusic }: { breakMusic: Br
   const hasMore = breakLibraryTracks.length < breakLibraryTotal
   const query = breakSearchQuery.trim()
 
+  // "Add tracks here": phones switch to the library tab; desktop (both panes visible) focuses the search box.
+  function goToLibrary() {
+    setBreakManagerTab('library')
+    setLibraryFlash(true)
+    window.setTimeout(() => setLibraryFlash(false), 900)
+    window.requestAnimationFrame(() => librarySearchRef.current?.focus())
+  }
+
   function runMenuAction(action: () => void | Promise<void>) {
     setMenuOpen(false)
     void action()
@@ -126,12 +136,13 @@ export default function BreakMusicManagerDialog({ breakMusic }: { breakMusic: Br
   )
 
   const libraryPanel = (
-    <div className={`break-manager-panel break-library-panel${breakManagerTab === 'library' ? ' is-active-tab' : ''}`}
+    <div className={`break-manager-panel break-library-panel${breakManagerTab === 'library' ? ' is-active-tab' : ''}${libraryFlash ? ' is-flash' : ''}`}
       style={{ flex: `0 0 ${breakLibraryPanePercent}%` }}>
       <div className="break-library-tools">
         <div className="break-search">
           <MaterialIcon name="search" className="break-search-icon" />
           <input
+            ref={librarySearchRef}
             className="search-input"
             type="search"
             aria-label="Search break music"
@@ -355,7 +366,7 @@ export default function BreakMusicManagerDialog({ breakMusic }: { breakMusic: Br
         {breakPlaylistTracks.length === 0 && (
           <div className="break-list-message">
             The playlist is empty. Add tracks from the library{' '}
-            <button className="break-inline-link" type="button" onClick={() => setBreakManagerTab('library')}>here</button>.
+            <button className="break-inline-link" type="button" onClick={goToLibrary}>here</button>.
           </div>
         )}
       </div>

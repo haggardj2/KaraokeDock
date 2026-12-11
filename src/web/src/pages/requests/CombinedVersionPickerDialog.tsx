@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import KarafunLogo from "../../components/KarafunLogo";
+import { KaraokeNerdsIcon } from "../../components/SourceIcons";
 import { formatTrackKind } from "./helpers";
 import type { KarafunTrack } from "./karafunTypes";
 import type { CombinedSearchTrack, KaraokeNerdsTrack, LyricsData, VersionPicker } from "./types";
@@ -81,7 +82,6 @@ export default function CombinedVersionPickerDialog({
                     version.brand || "Karaoke Version"
                   );
                 const meta = [
-                  version.type === "online" ? "🌐 Online" : null,
                   version.type === "karafun" ? "Online" : null,
                   isLocal ? formatTrackKind(version.kind) : null,
                 ]
@@ -91,7 +91,17 @@ export default function CombinedVersionPickerDialog({
                   <article key={version.key} className="version-row">
                     <div>
                       <strong>{label}</strong>
-                      {meta && <span>{meta}</span>}
+                      {(meta || version.type === "online") && (
+                        <span>
+                          {version.type === "online" && (
+                            <>
+                              <KaraokeNerdsIcon size={14} style={{ marginRight: 4 }} />
+                              Online{meta ? " · " : ""}
+                            </>
+                          )}
+                          {meta}
+                        </span>
+                      )}
                     </div>
                     <button
                       className="icon-action-button"

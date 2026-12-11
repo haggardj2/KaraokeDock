@@ -1,8 +1,8 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import {
-  BackupError, decryptBackup, encryptBackup, exportDatabase, exportSettings,
-  readBackupHeader, restoreDatabase, restoreSettings, validatePassphrase, withBackupLock, type BackupKind,
+  BackupError, decryptBackup, encryptBackup, exportDatabase, exportSettings, isEncryptedBackup, packPlainBackup,
+  readBackupHeader, readPlainBackup, restoreDatabase, restoreSettings, validatePassphrase, withBackupLock, type BackupKind,
 } from '../backup.js';
 import { logger } from '../logger.js';
 import {
@@ -10,8 +10,9 @@ import {
   restoreSnapshot, saveSnapshotSettings, SNAPSHOT_INTERVALS, SNAPSHOT_RETENTION_DAYS, syncSnapshotSchedule, takeSnapshot,
 } from '../snapshots.js';
 
-// Admin › Backup & Restore. Backups download as an encrypted .kdbackup file; restores upload one.
-// The passphrase is sent with each request and never stored. Automatic snapshots stay on the
+// Admin › Backup & Restore. Backups download as a .kdbackup file, encrypted with a passphrase
+// unless the admin turns that off; restores upload one. The passphrase is sent with each request
+// and never stored. Automatic snapshots stay on the
 // server and are listed, taken, restored and deleted here (see snapshots.ts).
 export function createBackupRouter(
   adminGuard: express.RequestHandler,
@@ -50,18 +51,27 @@ export function createBackupRouter(
     res.send(file);
   };
 
+  // Encrypted unless the request says { encrypt: false }; check the passphrase before the slow export.
+  const pack = async (kind: BackupKind, body: any, exportPayload: () => Promise<unknown>) => {
+    const encrypt = body?.encrypt !== false;
+    const passphrase = encrypt ? validatePassphrase(body?.passphrase) : null;
+    const payload = await exportPayload();
+    return passphrase === null
+      ? packPlainBackup(kind, payload, { appVersion: options.appVersion })
+      : encryptBackup(kind, payload, passphrase, { appVersion: options.appVersion });
+  };
+
   router.post('/admin/backup/database', limiter, adminGuard, express.json({ limit: '4kb' }), exclusive(async (req, res) => {
-    const passphrase = validatePassphrase(req.body?.passphrase);
-    const payload = await exportDatabase(await options.getImageUploadsDir());
-    sendBackup(res, 'database', await encryptBackup('database', payload, passphrase, { appVersion: options.appVersion }));
+    const imagesDir = await options.getImageUploadsDir();
+    sendBackup(res, 'database', await pack('database', req.body, () => exportDatabase(imagesDir)));
   }));
 
   router.post('/admin/backup/settings', limiter, adminGuard, express.json({ limit: '4kb' }), exclusive(async (req, res) => {
-    const passphrase = validatePassphrase(req.body?.passphrase);
-    sendBackup(res, 'settings', await encryptBackup('settings', await exportSettings(), passphrase, { appVersion: options.appVersion }));
+    sendBackup(res, 'settings', await pack('settings', req.body, exportSettings));
   }));
 
-  // The file is the raw request body; the passphrase travels base64-encoded in a header.
+  // The file is the raw request body; the passphrase (encrypted backups only) travels
+  // base64-encoded in a header.
   router.post(
     '/admin/restore/:kind',
     limiter,
@@ -70,14 +80,19 @@ export function createBackupRouter(
     exclusive(async (req, res) => {
       const kind = req.params.kind;
       if (kind !== 'database' && kind !== 'settings') throw new BackupError('Unknown backup type.', 404);
-      const encoded = String(req.headers['x-backup-passphrase'] ?? '');
-      const passphrase = validatePassphrase(Buffer.from(encoded, 'base64').toString('utf8'));
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new BackupError('Choose a backup file to restore.');
       const { header } = readBackupHeader(req.body);
       if (header.kind !== kind) {
         throw new BackupError(`This is a ${header.kind} backup. Use Restore ${header.kind === 'database' ? 'Database' : 'Settings'} instead.`);
       }
-      const { payload } = await decryptBackup(req.body, passphrase);
+      let payload: unknown;
+      if (isEncryptedBackup(header)) {
+        const encoded = String(req.headers['x-backup-passphrase'] ?? '');
+        const passphrase = validatePassphrase(Buffer.from(encoded, 'base64').toString('utf8'));
+        ({ payload } = await decryptBackup(req.body, passphrase));
+      } else {
+        ({ payload } = await readPlainBackup(req.body));
+      }
       const result = kind === 'database'
         ? await restoreDatabase(payload as any, await options.getImageUploadsDir())
         : await restoreSettings(payload as any);

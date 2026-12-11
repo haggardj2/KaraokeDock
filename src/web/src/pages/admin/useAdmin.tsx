@@ -3,6 +3,7 @@ import { api, API_BASE } from "../../api";
 import { useAuth } from "../../auth-context";
 import { parseBooleanSetting } from "../../utils/settings";
 import { parentFolder } from "./folderPath";
+import { saveResponseAsDownload } from "./backupFile";
 import SocialLoginSettings from "../../components/SocialLoginSettings";
 import AccountLinkDialog from "../../components/AccountLinkDialog";
 import SingerAvatar from "../../components/SingerAvatar";
@@ -83,6 +84,7 @@ export function useAdmin() {
   const [backgroundMediaScanEnabled, setBackgroundMediaScanEnabled] = useState(false);
   const [backgroundDownloadScanEnabled, setBackgroundDownloadScanEnabled] = useState(false);
   const [backgroundBreakMusicScanEnabled, setBackgroundBreakMusicScanEnabled] = useState(false);
+  const [durationMarkFailedBad, setDurationMarkFailedBad] = useState(false);
   const [requestAcceptance, setRequestAcceptance] = useState<"local" | "external" | "disabled">("local");
   const [localLibraryEnabled, setLocalLibraryEnabled] = useState(true);
   const [externalLibraryEnabled, setExternalLibraryEnabled] = useState(true);
@@ -631,6 +633,7 @@ export function useAdmin() {
       setBackgroundMediaScanEnabled(parseBooleanSetting(settings["admin.background_media_scan_enabled"] ?? false));
       setBackgroundDownloadScanEnabled(parseBooleanSetting(settings["admin.background_download_scan_enabled"] ?? false));
       setBackgroundBreakMusicScanEnabled(parseBooleanSetting(settings["admin.background_break_music_scan_enabled"] ?? false));
+      setDurationMarkFailedBad(parseBooleanSetting(settings["admin.duration_mark_failed_bad"] ?? false));
       setRequestAcceptance(settings["requests.acceptance"] || "local");
       setLocalLibraryEnabled(parseBooleanSetting(settings["libraries.local_enabled"]));
       setExternalLibraryEnabled(parseBooleanSetting(settings["libraries.external_enabled"]));
@@ -930,6 +933,19 @@ export function useAdmin() {
       setBanner(`⚠️ Failed to update downloads setting: ${err.message}`);
       setTimeout(() => setBanner(""), 5000);
       setAllowDownloads(!enabled);
+    }
+  }
+
+  async function downloadServerLog() {
+    try {
+      const response = await fetch(`${API_BASE}/api/admin/logs/download`, { headers: { "x-session-token": auth.sessionToken } });
+      if (!response.ok) throw new Error(response.statusText || `HTTP ${response.status}`);
+      const name = await saveResponseAsDownload(response, "karaokedock-server.log");
+      setBanner(`✔ Downloaded ${name}`);
+      setTimeout(() => setBanner(""), 3000);
+    } catch (err: any) {
+      setBanner(`⚠️ Failed to download the server log: ${err.message}`);
+      setTimeout(() => setBanner(""), 5000);
     }
   }
 
@@ -1245,6 +1261,8 @@ export function useAdmin() {
     setBackgroundDownloadScanEnabled,
     backgroundBreakMusicScanEnabled,
     setBackgroundBreakMusicScanEnabled,
+    durationMarkFailedBad,
+    setDurationMarkFailedBad,
     requestAcceptance,
     setRequestAcceptance,
     localLibraryEnabled,
@@ -1368,6 +1386,9 @@ export function useAdmin() {
     handleLocalBrowseToggle,
     handleAllowDownloadsToggle,
     handleLogLevelChange,
+    downloadServerLog,
+    pickFolderOnStation,
+    stationFolderPicker,
     openDownloadBrowser,
     selectDownloadFolder,
     openBreakLibraryBrowser,

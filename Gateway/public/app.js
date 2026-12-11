@@ -14,6 +14,9 @@ const themeChoiceButtons = [...document.querySelectorAll('[data-theme-choice]')]
 const venueThemeSwatch = document.querySelector('#venueThemeSwatch');
 const searchInput = document.querySelector('#searchInput');
 const clearSearchButton = document.querySelector('#clearSearchButton');
+const filterToggle = document.querySelector('#filterToggle');
+const searchFiltersEl = document.querySelector('#searchFilters');
+const sourceFilterGroup = document.querySelector('#sourceFilterGroup');
 const resultsEl = document.querySelector('#results');
 const pageTabs = [...document.querySelectorAll('.page-tab')];
 const pagePanels = [...document.querySelectorAll('.page-panel')];
@@ -87,6 +90,8 @@ let profileEditorGeneration = 0;
 let profileEditorLoading = false;
 let profileEditorSaving = false;
 let profileResizeTimer = null;
+// Search filters, as on the Station's Requests page: source, which field, and file format.
+const searchFilters = { source: 'all', field: 'all', kind: 'all' };
 let publicSettings = {
   localEnabled: true,
   externalEnabled: true,
@@ -105,13 +110,14 @@ function normalizePublicSettings(settings = {}) {
     localEnabled: settings.localEnabled !== false,
     externalEnabled: settings.externalEnabled !== false,
     localBrowseEnabled: settings.localBrowseEnabled !== false,
+    karafunEnabled: settings.karafunEnabled === true,
     stationConnected: settings.stationConnected === true,
   };
 }
 
 function requestsAreClosed() {
   return publicSettings.requestAcceptance === 'disabled' ||
-    (!publicSettings.localEnabled && !publicSettings.externalEnabled) ||
+    (!publicSettings.localEnabled && !publicSettings.externalEnabled && !publicSettings.karafunEnabled) ||
     !publicSettings.stationConnected;
 }
 
@@ -601,6 +607,11 @@ function updateSearchPlaceholder(page) {
   const label = page === 'artists' ? 'Filter artists…' : page === 'songs' ? 'Filter song titles…' : 'Search local library & Online…';
   searchInput.placeholder = label;
   searchInput.setAttribute('aria-label', page === 'search' ? 'Search songs' : label.replace('…', ''));
+  // Filters only apply to Search; Artists and Songs are already narrowed lists.
+  filterToggle.hidden = page !== 'search';
+  if (page !== 'search') searchFiltersEl.hidden = true;
+  filterToggle.setAttribute('aria-expanded', String(!searchFiltersEl.hidden));
+  renderSearchFilters();
 }
 
 function runActiveQuery() {
@@ -671,12 +682,80 @@ function versionLabel(track) {
   return track.discId || track.brand || '';
 }
 
-function sourceIcon(track) {
-  return isExternalTrack(track) ? '🌐' : '';
+function isKarafunUrl(url) {
+  return /^karafun:\d+$/.test(String(url || ''));
+}
+
+function isKarafunTrack(track) {
+  return track.source === 'karafun' || isKarafunUrl(track.externalUrl);
+}
+
+// Karaoke Nerds' mascot, cropped round from their logo; marks online (Karaoke Nerds) songs.
+function karaokeNerdsIcon(size = 14) {
+  const img = document.createElement('img');
+  img.className = 'source-icon karaoke-nerds-icon';
+  img.src = '/karaoke-nerds.png';
+  img.alt = '';
+  img.width = size;
+  img.height = size;
+  return img;
 }
 
 function sourceLabel(track) {
+  if (isKarafunTrack(track)) return 'KaraFun';
   return isExternalTrack(track) ? 'Online' : '';
+}
+
+// KaraFun's logo (same artwork as the web app's KarafunLogo), used to tag KaraFun songs.
+const KARAFUN_PINK = '#e20d83';
+const KARAFUN_LOGO_PATHS = [
+  ['M10.037 28.613c0 2.99 1.344 3.86 2.099 4.094v1.44c-.871.488-2.184.896-5.823.896C3.09 35.04 1.796 34.66 1 34.049v-1.413c.97-.286 1.521-1.052 1.86-4.253.215-2.214.317-4.437.307-6.662 0-2.336-.017-9.386-.296-11.69C2.414 6.274 2.26 5.697 1 5.248V3.82c1.664-.522 3.307-.652 5.197-.652 1.89 0 3.654.1 5.41.652l-.022 1.428c-.652 0-1.555-.144-1.555 1.953v12.08h.432s6.684-10.674 7-11.474c.388-.87.194-1.89-.486-2.554V3.82a21.621 21.621 0 0 1 5.33-.652c1.257 0 3.458.12 5.025.652v1.428c-2.269-.031-3.581 1.953-3.581 1.953-.553.706-8.006 12.265-8.234 12.694 8.355 3.523 10.114 13.47 15.612 13.47 1.494 0 2.249-.6 2.249-.6l.713.72c-.427 2.686-3.508 5.71-7.087 5.71-8.491 0-10.932-13.744-16.966-13.744', false],
+  ['M43.137 23.15c-1.235.446-1.999-.257-1.999-4.358l.02-3.86c0-5.775-4.035-6.622-6.393-6.622-4.144 0-7.927 1.97-7.927 5.243a2.435 2.435 0 0 0 .685 1.738c.45.465 1.066.728 1.71.733 1.487 0 2.183-.794 2.183-1.695a1.528 1.528 0 0 0-.543-1.276 1.81 1.81 0 0 1 1.761-1.392c2.007 0 1.968 1.898 1.946 3.027-.003.111-.005.214-.005.308v1.902c-6.106-.093-8.676 3.388-8.676 6.122 0 3.813 2.49 5.507 4.984 5.507 2.982 0 4.922-2.224 4.922-2.224.857 1.216 1.572 2.224 2.61 2.224.33 0 2.243-1.655 5.285-4.699l-.563-.678Zm-9.714 1.103c-.871 0-1.29-1.079-1.29-2.08a2.4 2.4 0 0 1 .7-1.767 2.377 2.377 0 0 1 1.76-.698s.062.964.062 1.81c0 1.155-.092 2.735-1.232 2.735Z', true],
+  ['M88.443 7.609c0 1.072.728 2.131 2.259 2.131 1.613 0 2.426-1.42 2.426-3.059 0-2.604-2.235-4.977-6.308-4.977-3.2 0-6.485 1.64-6.485 6.225 0 2.263.565 3.847.565 5.758 0 1.287-1.174 1.67-2.41 1.67v3.974h2.64l.418 12.558c0 2.607-.934 3.342-2.128 3.342a2.416 2.416 0 0 1-1.344-.471l-.432.805c.917 1.592 3.154 3.233 5.668 3.233 3.023 0 5.861-1.897 5.861-5.913 0-3.364-1.14-10.907-1.392-13.553h3.714v-4.263l-4.08.147c-.035-1.22-.576-7.046-.576-8.764 0-1.108.67-1.602 1.405-1.602a1.13 1.13 0 0 1 1.165.95c-.486.205-.971.915-.971 1.809', false],
+  ['M101.115 19.663c0 1.54.089 3.928 1.698 3.928 2.157 0 1.856-3.62 1.856-5.47 0-1.272.017-3.447-.119-4.68-.092-.835-.657-1.087-1.172-1.145l-.543-1.265c2.732-1.682 6.308-2.621 7.455-2.621 1.148 0 1.24.766 1.24 1.83 0 1.236-.061 2.756-.061 3.99v7.735c0 1.992.728 2.47 1.393 2.522l.352.896c-.357.613-6.366 3.02-7.036 3.02-.813 0-.847-.706-1.371-2.312-.565.425-2.613 2.312-5.131 2.312-6.235 0-5.214-5.78-5.214-11.562 0-3.683-.35-4.374-1.456-4.552l-.54-1.258c3.432-1.901 6.176-2.621 7.336-2.621.839 0 1.305.502 1.305 1.464l.008 9.79Zm22.233 1.871c0 4.774.383 5.106 1.162 5.285v1.086a24.78 24.78 0 0 1-4.935.622c-.97 0-3.608-.15-4.952-.593v-1.086c.697.08 1.987-.134 1.987-3.418v-8.3c0-2.458-.689-2.758-1.344-2.827l-.546-1.264c4.05-2.285 6.476-2.602 7.279-2.602 1.276 0 1.092 1.652 1.232 3.197 2.912-2.13 4.076-3.197 6.024-3.197 4.637 0 4.746 4.882 4.746 7.54 0 1.309.024 4.927.024 6.716 0 1.79-.07 4.277 1.975 4.15v1.091c-1.06.325-2.996.593-4.995.593a28.114 28.114 0 0 1-4.891-.622v-1.086c.63-.093 1.186-.57 1.186-3.711v-3.633c-.015-2.604-.313-5.27-2.169-5.27-1.922 0-1.776 2.658-1.776 4.394l-.007 2.934Z', false],
+  ['M77.52 23.15c-1.234.446-1.996-.257-1.996-4.358l-.005-3.86c0-5.775-4.035-6.622-6.395-6.622-4.144 0-7.924 1.97-7.924 5.243a2.435 2.435 0 0 0 .684 1.738c.45.465 1.066.728 1.71.733 1.488 0 2.184-.794 2.184-1.695.037-.486-.16-.96-.529-1.276a1.807 1.807 0 0 1 1.761-1.392c2.006 0 1.968 1.9 1.945 3.03-.002.11-.004.212-.004.305v1.909c-6.109-.093-8.678 3.388-8.678 6.122 0 3.814 2.492 5.508 4.983 5.508 2.994 0 4.923-2.224 4.923-2.224.859 1.216 1.572 2.224 2.613 2.224.327 0 2.24-1.655 5.284-4.7l-.556-.686Zm-9.711 1.103c-.871 0-1.291-1.079-1.291-2.08-.019-.661.235-1.3.7-1.767a2.377 2.377 0 0 1 1.76-.698s.06.964.06 1.81c0 1.155-.09 2.735-1.23 2.735Z', true],
+  ['M46.15 16.331c0-3.173-.21-3.867-1.35-4.035l-.547-1.265c3.61-2.109 6.337-2.624 7.102-2.624 1.028 0 1.08.732 1.137 1.113.097.64.258 1.84.299 2.175 1.193-1.562 2.295-3.432 4.534-3.432a2.92 2.92 0 0 1 2.105.868c.557.563.864 1.328.853 2.123 0 1.99-1.323 3.39-2.968 3.39a5.996 5.996 0 0 1-2.612-.59c-.631 0-1.31.439-1.82 1.066v7.812c0 1.917.243 4.15 1.997 3.92v1.092c-.927.332-3.096.59-5.219.59-1.322 0-4.304-.126-5.505-.59v-1.096c1.29.205 1.994-1.07 1.994-3.635V16.33Z', false],
+];
+
+function karafunLogo(height = 13) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'KaraFun');
+  svg.setAttribute('viewBox', '0 1 136 39');
+  svg.setAttribute('height', String(height));
+  svg.setAttribute('fill', KARAFUN_PINK);
+  svg.classList.add('karafun-logo');
+  for (const [d, evenOdd] of KARAFUN_LOGO_PATHS) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    if (evenOdd) {
+      path.setAttribute('fill-rule', 'evenodd');
+      path.setAttribute('clip-rule', 'evenodd');
+    }
+    svg.append(path);
+  }
+  return svg;
+}
+
+// Fills el with a track's source: the KaraFun logo, or the icon and label for other online songs.
+function appendSourceLabel(el, track) {
+  if (isKarafunTrack(track)) {
+    el.append(karafunLogo());
+    return;
+  }
+  el.append(karaokeNerdsIcon(), ` ${sourceLabel(track)}`);
+}
+
+// Like appendSourceLabel, followed by the other text parts joined with " · ".
+function appendSourceMeta(el, track, parts) {
+  const rest = parts.filter(Boolean);
+  if (isExternalTrack(track)) {
+    appendSourceLabel(el, track);
+    if (rest.length) el.append(` · ${rest.join(' · ')}`);
+  } else {
+    el.append(rest.join(' · '));
+  }
 }
 
 function displayVersionLabel(track) {
@@ -811,6 +890,38 @@ function updateRequestPageVisibility() {
 let searchRequest = 0;
 let searchTimer = null;
 
+function renderSearchFilters() {
+  const sources = { local: publicSettings.localEnabled, online: publicSettings.externalEnabled, karafun: publicSettings.karafunEnabled };
+  const enabledSources = Object.values(sources).filter(Boolean).length;
+  sourceFilterGroup.hidden = enabledSources < 2;
+  for (const chip of sourceFilterGroup.querySelectorAll('.filter-chip')) {
+    if (chip.dataset.value !== 'all') chip.hidden = !sources[chip.dataset.value];
+    if (chip.dataset.value === 'karafun' && !chip.firstChild) chip.append(karafunLogo(14));
+  }
+  if (enabledSources < 2 || (searchFilters.source !== 'all' && !sources[searchFilters.source])) searchFilters.source = 'all';
+  // Online and KaraFun songs have no file format; that filter applies to the local library.
+  const onlineOnly = searchFilters.source === 'online' || searchFilters.source === 'karafun' || !publicSettings.localEnabled;
+  for (const group of searchFiltersEl.querySelectorAll('[data-filter]')) {
+    const name = group.dataset.filter;
+    for (const chip of group.querySelectorAll('.filter-chip')) {
+      const active = chip.dataset.value === searchFilters[name];
+      chip.classList.toggle('active', active);
+      chip.setAttribute('aria-pressed', String(active));
+      chip.disabled = name === 'kind' && onlineOnly;
+    }
+  }
+  const anyActive = searchFilters.source !== 'all' || searchFilters.field !== 'all' || searchFilters.kind !== 'all';
+  filterToggle.classList.toggle('active', !searchFiltersEl.hidden || anyActive);
+}
+
+function searchQueryString(q) {
+  const params = new URLSearchParams({ q });
+  if (searchFilters.source !== 'all') params.set('source', searchFilters.source);
+  if (searchFilters.field !== 'all') params.set('field', searchFilters.field);
+  if (searchFilters.kind !== 'all' && searchFilters.source !== 'online' && searchFilters.source !== 'karafun') params.set('kind', searchFilters.kind);
+  return params.toString();
+}
+
 async function search() {
   if (requestsAreClosed()) {
     setPage('search');
@@ -823,14 +934,14 @@ async function search() {
   }
   const request = ++searchRequest;
   setMessage('Searching...');
-  const response = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+  const response = await fetch(`/api/search?${searchQueryString(q)}`);
   if (request !== searchRequest) return;
   if (await applyRequestClosedResponse(response)) return;
   if (!response.ok) throw new Error(await response.text());
   const tracks = dedupeTracks(await response.json()).sort(compareTracks);
   resultsEl.replaceChildren();
   if (tracks.length === 0) {
-    const unavailable = !publicSettings.localEnabled && !publicSettings.externalEnabled
+    const unavailable = !publicSettings.localEnabled && !publicSettings.externalEnabled && !publicSettings.karafunEnabled
       ? 'Song requests are currently disabled.'
       : 'No songs found.';
     renderEmpty(resultsEl, unavailable);
@@ -1001,12 +1112,24 @@ function renderResultGroup(group) {
   const meta = document.createElement('div');
   meta.className = 'meta-tags';
   const hasExternal = group.some(isExternalTrack);
-  if (group.length > 1 || hasExternal) {
+  const hasKarafun = group.some(isKarafunTrack);
+  if (hasKarafun) {
+    const karafunTag = document.createElement('span');
+    karafunTag.className = 'meta-tag karafun';
+    karafunTag.title = 'KaraFun';
+    karafunTag.append(karafunLogo(12));
+    meta.append(karafunTag);
+  }
+  if (group.length > 1 || (hasExternal && !hasKarafun)) {
     const sourceTag = document.createElement('span');
     sourceTag.className = `meta-tag ${hasExternal ? 'brand' : ''}`;
-    sourceTag.textContent = group.length > 1
-      ? `${hasExternal ? '🌐 ' : ''}${group.length} versions`
-      : `${sourceIcon(first)} ${sourceLabel(first)}`;
+    const otherOnline = group.some((track) => isExternalTrack(track) && !isKarafunTrack(track));
+    if (group.length > 1) {
+      if (otherOnline) sourceTag.append(karaokeNerdsIcon(12), ' ');
+      sourceTag.append(`${group.length} versions`);
+    } else {
+      appendSourceLabel(sourceTag, first);
+    }
     meta.append(sourceTag);
   }
   if (group.length === 1 && versionLabel(first)) {
@@ -1094,11 +1217,12 @@ function openOptionsDialog(track) {
   optionsDialogBody.replaceChildren();
   const meta = document.createElement('p');
   meta.className = 'muted';
-  meta.textContent = [
-    track.artist || 'Unknown Artist',
-    isExternalTrack(track) ? `${sourceIcon(track)} ${sourceLabel(track)}` : '',
-    versionLabel(track),
-  ].filter(Boolean).join(' · ');
+  meta.append(`${track.artist || 'Unknown Artist'}`);
+  if (isExternalTrack(track)) {
+    meta.append(' · ');
+    appendSourceLabel(meta, track);
+  }
+  if (versionLabel(track)) meta.append(` · ${versionLabel(track)}`);
   optionsDialogBody.append(meta, renderTrackOptions(track));
   optionsDialog.showModal();
 }
@@ -1119,10 +1243,9 @@ function openVersionDialog(group) {
     const title = document.createElement('strong');
     title.textContent = displayVersionLabel(track);
     const meta = document.createElement('span');
-    meta.textContent = [
-      isExternalTrack(track) ? `${sourceIcon(track)} ${sourceLabel(track)}` : '',
+    appendSourceMeta(meta, track, [
       versionLabel(track) && versionLabel(track) !== title.textContent ? versionLabel(track) : '',
-    ].filter(Boolean).join(' · ');
+    ]);
     info.append(title, meta);
 
     const optionsButton = document.createElement('button');
@@ -1184,6 +1307,9 @@ async function requestTrack(track, button) {
     return;
   }
 
+  const created = await response.json().catch(() => null);
+  if (created?.id) watchRequest(created.id, trackLabel(track));
+
   const key = trackKey(track);
   recentlyAdded.add(key);
   button.textContent = '✓';
@@ -1194,6 +1320,36 @@ async function requestTrack(track, button) {
   showToast(toastText);
   setTimeout(() => recentlyAdded.delete(key), 3000);
   await refreshQueue();
+}
+
+// Station picks requests up a few seconds after they are sent and can still turn them down (for
+// example when the singer name belongs to another singer there), so follow each one until Station
+// has answered and tell the singer if it was not queued.
+const REQUEST_WATCH_INTERVAL_MS = 4000;
+const REQUEST_WATCH_LIMIT_MS = 3 * 60 * 1000;
+
+function watchRequest(requestId, label) {
+  const started = Date.now();
+  const check = async () => {
+    try {
+      const response = await fetch(`/api/requests/${encodeURIComponent(requestId)}`);
+      if (response.ok) {
+        const request = await response.json();
+        if (request.status === 'rejected') {
+          const text = `"${label}" was not added: ${request.error || 'the host could not queue it'}.`;
+          setMessage(text, true);
+          showToast(text);
+          await refreshQueue();
+          return;
+        }
+        if (request.status === 'queued') return;
+      }
+    } catch {
+      // Network hiccup; try again on the next tick.
+    }
+    if (Date.now() - started < REQUEST_WATCH_LIMIT_MS) setTimeout(check, REQUEST_WATCH_INTERVAL_MS);
+  };
+  setTimeout(check, REQUEST_WATCH_INTERVAL_MS);
 }
 
 async function openLyrics(track) {
@@ -1390,7 +1546,11 @@ function renderHistory(songs) {
     title.textContent = [song.artist, song.title].filter(Boolean).join(' - ') || song.title || 'Untitled';
     const meta = document.createElement('span');
     const completedAt = song.completedAt || song.requestedAt;
-    meta.textContent = [song.status || 'completed', completedAt ? new Date(completedAt).toLocaleString() : ''].filter(Boolean).join(' · ');
+    meta.textContent = [
+      song.status || 'completed',
+      song.status === 'rejected' && song.error ? song.error : '',
+      completedAt ? new Date(completedAt).toLocaleString() : '',
+    ].filter(Boolean).join(' · ');
     info.append(title, meta);
 
     const recall = document.createElement('button');
@@ -1413,7 +1573,10 @@ async function recallHistorySong(song, button) {
   button.textContent = 'Adding…';
   try {
     const isExternal = Boolean(song.track?.url);
-    const trackId = isExternal ? await externalTrackIdForUrl(song.track.url) : song.track.trackId;
+    // KaraFun songs keep their karafun:<id> as the track id; other online songs are keyed by URL.
+    const trackId = isKarafunUrl(song.track.url)
+      ? song.track.url
+      : isExternal ? await externalTrackIdForUrl(song.track.url) : song.track.trackId;
     const body = {
       trackId,
       requestedBy,
@@ -1438,6 +1601,8 @@ async function recallHistorySong(song, button) {
       const error = await response.json().catch(() => ({ error: 'Could not recall song' }));
       throw new Error(error.error || 'Could not recall song');
     }
+    const created = await response.json().catch(() => null);
+    if (created?.id) watchRequest(created.id, [song.artist, song.title].filter(Boolean).join(' - ') || song.title);
     button.textContent = 'Added';
     setMessage(`Recalled "${[song.artist, song.title].filter(Boolean).join(' - ') || song.title}" to ${requestedBy}'s queue.`);
     await refreshQueue();
@@ -1524,6 +1689,22 @@ searchInput.addEventListener('input', () => {
   // An empty filter on Artists / Songs goes straight back to the letter list.
   searchTimer = setTimeout(runActiveQuery, searchInput.value.trim() ? 350 : 0);
 });
+filterToggle.addEventListener('click', () => {
+  searchFiltersEl.hidden = !searchFiltersEl.hidden;
+  filterToggle.setAttribute('aria-expanded', String(!searchFiltersEl.hidden));
+  renderSearchFilters();
+});
+searchFiltersEl.addEventListener('click', (event) => {
+  const chip = event.target.closest('.filter-chip');
+  const group = chip?.closest('[data-filter]');
+  if (!chip || !group || chip.disabled) return;
+  searchFilters[group.dataset.filter] = chip.dataset.value;
+  renderSearchFilters();
+  if (getActivePage() === 'search' && searchInput.value.trim()) {
+    search().catch((err) => setMessage(err.message, true));
+  }
+});
+
 clearSearchButton.addEventListener('click', () => {
   clearTimeout(searchTimer);
   searchRequest++;

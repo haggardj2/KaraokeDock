@@ -254,6 +254,23 @@ export function createBreakMusicPlayback(audio: BreakAudio) {
         if (isCurrent() && !mustMute) audio.muted = false;
       }
     },
+    /**
+     * Call from a tap or key press: browsers that block sound until the page is touched pause
+     * the music when it unmutes, so start it again with sound while the gesture counts.
+     */
+    resumeAfterGesture() {
+      if (disposed || !state || mustMute || preparation || !shouldRunBreakMusic(state)) return;
+      const target = Math.max(0, Math.min(1, state.volumePercent / 100));
+      const fadeDuration = Math.max(0, state.crossfadeSeconds);
+      audio.muted = false;
+      if (!audio.paused) {
+        fadeTo(target, fadeDuration);
+        return;
+      }
+      audio.play().then(() => {
+        if (!disposed && !mustMute) fadeTo(target, fadeDuration);
+      }).catch(() => undefined);
+    },
     dispose() {
       disposed = true;
       revision += 1;

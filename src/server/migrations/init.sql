@@ -162,10 +162,14 @@ CREATE TABLE IF NOT EXISTS queue (
   started_at TIMESTAMPTZ,
   finished_at TIMESTAMPTZ,
   fifo_order_at TIMESTAMPTZ,
-  fifo_order_id BIGINT
+  fifo_order_id BIGINT,
+  -- Set by "Clear all": the row is singer history, no longer part of the live queue.
+  archived_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_queue_status_pos ON queue(status, position);
+-- The archived_at index is created in upgrades.sql (queue archive section): on an existing database the
+-- CREATE TABLE above is skipped, so the column only exists once that migration has run.
 
 -- ============================================================================
 -- Break Music Tables
@@ -205,12 +209,25 @@ CREATE TABLE IF NOT EXISTS break_music_playlists (
 
 CREATE TABLE IF NOT EXISTS break_music_playlist_tracks (
   playlist_id INT NOT NULL REFERENCES break_music_playlists(id) ON DELETE CASCADE,
-  track_id INT NOT NULL REFERENCES break_music_tracks(id) ON DELETE CASCADE,
+  -- Cleared when the track row goes away; file_path lets the entry relink to the moved file.
+  track_id INT REFERENCES break_music_tracks(id) ON DELETE SET NULL,
+  file_path TEXT,
   position INT NOT NULL,
   PRIMARY KEY (playlist_id, position)
 );
 
 CREATE INDEX IF NOT EXISTS idx_break_music_playlist_tracks_playlist ON break_music_playlist_tracks(playlist_id, position);
+
+-- KaraFun catalog copy for the Remote Requests Gateway (migration 032)
+CREATE TABLE IF NOT EXISTS karafun_catalog (
+  song_id INT PRIMARY KEY,
+  title TEXT NOT NULL,
+  artist TEXT,
+  year INT,
+  duration_sec INT,
+  explicit BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- ============================================================================
 -- Sessions Table

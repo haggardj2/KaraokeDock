@@ -113,13 +113,22 @@ mediaRouter.options('/{*path}', (req, res) => {
   res.status(204).end();
 });
 
+// Station (the desktop app) has no container mounts: the karaoke library and break music folders
+// chosen in Admin are allowed media folders too, alongside the ones in MEDIA_ROOT.
+let stationFolderRoots: string[] = [];
+
+export function setStationFolderRoots(folders: string[]) {
+  stationFolderRoots = folders.map((folder) => folder.trim()).filter(Boolean);
+}
+
 // MEDIA_ROOT may list several folders, separated like PATH (';' on Windows, ':' elsewhere).
 export function getMediaRoots(): string[] {
   const configured = (process.env.MEDIA_ROOT || '/media')
     .split(path.delimiter)
     .map((root) => root.trim())
     .filter(Boolean);
-  const roots = (configured.length > 0 ? configured : ['/media']).map((root) => {
+  const extra = process.env.STATION_MODE === 'true' ? stationFolderRoots : [];
+  const roots = [...(configured.length > 0 ? configured : ['/media']), ...extra].map((root) => {
     try {
       return fs.realpathSync.native(root);
     } catch {
