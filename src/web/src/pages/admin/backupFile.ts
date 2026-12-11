@@ -2,7 +2,7 @@
 
 export type BackupKind = "database" | "settings";
 
-export type BackupFileInfo = { kind: BackupKind; createdAt: string; appVersion: string };
+export type BackupFileInfo = { kind: BackupKind; createdAt: string; appVersion: string; encrypted: boolean };
 
 const MAGIC = "KDBACKUP\n";
 export const MIN_BACKUP_PASSPHRASE_LENGTH = 10;
@@ -17,7 +17,12 @@ export function parseBackupHeader(bytes: Uint8Array): BackupFileInfo | null {
   try {
     const header = JSON.parse(text.slice(MAGIC.length, end));
     if (header?.format !== "karaokedock-backup" || (header.kind !== "database" && header.kind !== "settings")) return null;
-    return { kind: header.kind, createdAt: String(header.createdAt ?? ""), appVersion: String(header.appVersion ?? "") };
+    return {
+      kind: header.kind,
+      createdAt: String(header.createdAt ?? ""),
+      appVersion: String(header.appVersion ?? ""),
+      encrypted: header.cipher?.name !== "none",
+    };
   } catch {
     return null;
   }
@@ -41,4 +46,46 @@ export function passphraseProblem(passphrase: string, confirmation: string): str
 export function filenameFromDisposition(header: string | null, fallback: string): string {
   const match = header?.match(/filename="([^"]+)"/);
   return match?.[1] || fallback;
+}
+
+type SaveFileHandle = { name: string; createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }> };
+type SaveFilePicker = (options: { suggestedName?: string; types?: Array<{ description: string; accept: Record<string, string[]> }> }) => Promise<SaveFileHandle>;
+
+// Chrome and Edge can ask where to save a file; other browsers save to their downloads folder.
+export function canChooseSaveLocation(): boolean {
+  return typeof window !== "undefined" && typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
+}
+
+// Asks where to save, before the file is fetched (the browser only allows the picker straight
+// after a click). Returns null when the admin cancels.
+export async function chooseSaveLocation(suggestedName: string, description: string, extension: string): Promise<SaveFileHandle | null> {
+  const picker = (window as unknown as { showSaveFilePicker: SaveFilePicker }).showSaveFilePicker;
+  try {
+    return await picker({ suggestedName, types: [{ description, accept: { "application/octet-stream": [extension] } }] });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return null;
+    throw error;
+  }
+}
+
+// Hands a fetched file to the browser as a download (or writes it to the chosen location) and
+// returns the name it was saved under.
+export async function saveResponseAsDownload(response: Response, fallbackName: string, target?: SaveFileHandle | null): Promise<string> {
+  const blob = await response.blob();
+  if (target) {
+    const writable = await target.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return target.name;
+  }
+  const name = filenameFromDisposition(response.headers.get("content-disposition"), fallbackName);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return name;
 }

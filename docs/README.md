@@ -12,7 +12,8 @@ can manage the show from one screen while guests request songs from their phones
 - [Features](#features)
 - [Web pages overview](#web-pages-overview)
 - [Themes](#themes)
-- [Quick start with Docker](#quick-start-with-docker)
+- [Quick start with Docker (recommended)](#quick-start-with-docker-recommended)
+- [Or run it on your computer](#or-run-it-on-your-computer)
 - [First-time setup](#first-time-setup)
 - [Authentication and roles](#authentication-and-roles)
 - [Install Host and Player apps](#install-host-and-player-apps)
@@ -20,7 +21,7 @@ can manage the show from one screen while guests request songs from their phones
 - [Managing the application](#managing-the-application)
 - [Troubleshooting and login recovery](#troubleshooting)
 - [Architecture](#architecture)
-- [Development](#development)
+- [Development](development.md) (separate page)
 
 ## Features
 
@@ -103,6 +104,20 @@ takes a video URL. On a phone the four sources wrap onto two rows.
 
 ![Add to Queue dialog searching KaraFun](screenshots/host-add-song.png)
 
+#### Fix a track: rename it or mark it bad
+
+Select the **Track tools** button (a wrench) on a search result in **Add song**, on
+a song in a singer's queue, or from the now-playing **More controls** menu.
+
+- **Rename file** renames a local track's file to the library's filename format
+  (for example `Disc ID - Artist - Title`), from Disc ID, Artist and Title fields
+  with a preview. The song keeps its queue and history. ZIPs and both files of a
+  CDG+MP3 pair are renamed. This needs the library mapped read/write in Docker.
+- **Mark as bad** hides a corrupt, incomplete or broken song from search straight
+  away, so it can't be requested. It also works on Karaoke Nerds results, such as
+  a video that was deleted from YouTube. Admins review these under
+  **Admin → Bad Tracks**, where they can restore a song or delete its file(s).
+
 #### Merge a guest into a signed-in singer
 
 When someone first joined by name and later signed in with Google, Facebook, SSO
@@ -180,7 +195,10 @@ KaraokeDock has three themes: **Midnight** (the default), **Stage** and
 
 ![The Host page in the Stage and Daylight themes](screenshots/themes-host.png)
 
-## Quick start with Docker
+## Quick start with Docker (recommended)
+
+Docker is the recommended way to run KaraokeDock: it runs on a server or NAS that is always on,
+updates with one command, and is what the rest of this guide assumes.
 
 You need Docker Engine with the Compose plugin, storage for PostgreSQL, and
 optional karaoke/break music files. See the official
@@ -220,11 +238,32 @@ The database is PostgreSQL 18. Startup runs database migrations automatically.
 
 **Runtime security:** Main app, web, and Gateway container builds pin Node.js
 26.12.1 to address CVE-2026-111497. Existing deployments must use rebuilt images;
-source changes do not patch running containers. Station desktop builds remain
-blocked until a patched Electron runtime is available. See the
+source changes do not patch running containers. See the
 [security upgrade notes](../CHANGELOG.md#brotli-runtime-security-cve-2026-111497).
 
 For Unraid, see the [Unraid setup guide](unraid_readme.md).
+
+## Or run it on your computer
+
+**KaraokeDock Station** runs everything on one Linux or Windows computer, with no Docker or
+separate database to set up. It brings its own PostgreSQL and FFmpeg, sits in the system tray
+(Host, Admin and Requests open in your browser, already signed in as admin), and opens the
+Player in its own window that you can move to a TV or projector. Phones on the same network
+request songs from the computer's address, and the optional
+[Remote Requests Gateway](../Gateway/README.md) takes requests from the internet.
+
+Download the latest release from
+[GitHub Releases](https://github.com/haggardj2/KaraokeDock/releases/latest):
+
+| System | Download | Install |
+| --- | --- | --- |
+| Linux (x86-64) | `KaraokeDock-Station-<version>-x86_64.AppImage` | Make it executable (`chmod +x`, or Properties › Allow executing) and run it. |
+| Windows 10/11 (x64) | `KaraokeDock-Station-Setup-<version>.exe` | Run the installer. It isn't code-signed, so Windows SmartScreen may warn: choose **More info › Run anyway**. |
+
+On first start Station asks which folders hold your karaoke files and shows the generated
+admin sign-in (the tray's **Show Initial Admin Credentials** shows it again). Then add those
+folders as libraries in Admin, as in [First-time setup](#first-time-setup). See
+[Station/README.md](../Station/README.md) for details.
 
 ## First-time setup
 
@@ -329,7 +368,7 @@ stored in PostgreSQL; they are not all configured through `.env`.
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Bundled database credentials |
 | `DB_PATH` | Persistent host PostgreSQL storage |
 | `DB_PORT` | Published database port; default 5432 |
-| `KARAOKE_PATH` | Host library mounted read-only at `/media/karaoke` |
+| `KARAOKE_PATH` | Host library mounted read/write at `/media/karaoke`, so hosts can rename files and admins can delete bad tracks (add `:ro` to keep it read-only) |
 | `DOWNLOADS_PATH` | Writable downloads mounted at `/media/downloads` |
 | `BREAKMUSIC_PATH` | Host music mounted read-only at `/media/breakmusic` |
 | `IMAGES_PATH` | Writable profile/background images mounted at `/media/images` |
@@ -441,77 +480,12 @@ db: PostgreSQL 18 (5432)
 
 Media is indexed in PostgreSQL. Request and Host actions update the queue, which
 is broadcast to connected clients. Player streams local video, transcoded CDG,
-or supported external content. Library mounts are read-only; downloads and image
-uploads use separate writable mounts.
+or supported external content. The karaoke library is mounted read/write only so
+hosts can rename files and admins can delete bad tracks; break music is read-only,
+and downloads and image uploads use separate writable mounts.
 
 The web app uses React 19, TypeScript 7, and Vite. The server uses Node.js,
 Express, PostgreSQL, and FFmpeg with Rubber Band pitch shifting.
-
-## Development
-
-Use Node.js 26.12.1 or newer in the 26.x line for parity with the container images.
-The supported alternatives are 22.23.4+ in 22.x and 24.22.1+ in 24.x.
-The API and Gateway refuse runtimes without a recognized Brotli fix for
-CVE-2026-111497. Official Node.js backports are accepted even though their
-Brotli version strings remain unchanged. See the [upgrade notes](../CHANGELOG.md#brotli-runtime-security-cve-2026-111497),
-including the current Station/Electron restriction.
-
-The Gateway compiles its native SQLite dependency for Node.js 26 in its Docker
-build stage, keeping compiler tools and development dependencies out of the
-runtime image. For local upgrades between Node.js major versions, run `npm ci`
-in `Gateway` to rebuild native dependencies; see the
-[Gateway setup instructions](../Gateway/README.md#run-locally).
-
-Install dependencies with
-`npm ci` in each package you work on: `src/server`, `src/web`, `Gateway`, or
-`Station`. See [running without Docker](../dev/build-without-docker.md) for host
-dependencies, database configuration, and FFmpeg requirements.
-
-For separate development processes, supply database/media environment variables
-to the server before running migrations and starting it:
-
-```bash
-cd src/server
-npm ci
-npm run migrate
-npm run dev
-```
-
-In another terminal:
-
-```bash
-cd src/web
-npm ci
-VITE_API_BASE=http://localhost:5174 npm run dev
-```
-
-The API defaults to 5174 and Vite to 5173 in this setup. Configure server
-`ORIGIN` accordingly. Copying `.env.example` alone does not export variables
-into these processes.
-
-To build the combined image from the repository root:
-
-```bash
-docker build -f dev/Dockerfile -t haggardj2/karaokedock:latest .
-```
-
-### Checks
-
-```bash
-cd src/server
-npx tsc --noEmit
-npm test
-```
-
-```bash
-cd src/web
-npm run build
-node --experimental-strip-types --test tests/*.test.mjs
-```
-
-Database-backed integration tests require their configured PostgreSQL test
-environment. Frontend test helpers use esbuild and Oxc rather than TypeScript's
-removed JavaScript compiler API.
 
 ## Security and support
 

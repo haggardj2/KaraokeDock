@@ -5,6 +5,7 @@ import MaterialIcon from '../../components/MaterialIcon'
 import ProfileDialog from '../../components/ProfileDialog'
 import ProfileImageEditor from '../../components/ProfileImageEditor'
 import SingerMergeDialog from '../../components/SingerMergeDialog'
+import type { TrackToolsTarget } from '../../components/TrackToolsDialog'
 import QueueDragHandle from '../../components/QueueDragHandle'
 import ScrollingText from '../../components/ScrollingText'
 import SingerAvatar, { type ProfileCrop } from '../../components/SingerAvatar'
@@ -29,6 +30,7 @@ export default function SingerDialog({
   setSavingQueueOrder,
   queueOrderSavingRef,
   renderReplaceButton,
+  renderTrackToolsButton,
   onAddSong,
   onClose,
 }: {
@@ -46,6 +48,7 @@ export default function SingerDialog({
   setSavingQueueOrder: Dispatch<SetStateAction<boolean>>
   queueOrderSavingRef: MutableRefObject<boolean>
   renderReplaceButton: (song: { queueId?: number; id?: number; title?: string | null; artist?: string | null }, label?: string) => ReactNode
+  renderTrackToolsButton: (target: TrackToolsTarget, label?: string) => ReactNode
   onAddSong: (singerId: string | null, displayName: string) => void
   onClose: () => void
 }) {
@@ -451,6 +454,7 @@ export default function SingerDialog({
                         <td style={{ padding: '8px 6px', textAlign: 'center', width: 80, borderBottom: '1px solid var(--color-border)' }}>
                           <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
                             {canReplaceQueueSong(song) && renderReplaceButton(song)}
+                            {song.trackId != null && renderTrackToolsButton({ trackId: song.trackId, title: song.title, artist: song.artist })}
                           {song.status === 'queued' && (
                             <button
                               onClick={() => removeSongFromQueue(song.queueId)}

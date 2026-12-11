@@ -5,6 +5,7 @@ import type { singerPlaybackAction } from '../../playerPlayback'
 import { formatTime } from './format'
 import { renderDiscIdTag } from './renderDiscIdTag'
 import type { Row } from './types'
+import type { TrackToolsTarget } from '../../components/TrackToolsDialog'
 
 // The now-playing bar pinned to the bottom of the Host page: progress, song and singer,
 // stop / play-pause / next, the autoplay chip and a "more" menu (refresh, clear all).
@@ -20,6 +21,7 @@ export default function TransportBar({
   autoPlayDelay,
   busy,
   renderReplaceButton,
+  onTrackTools,
   onStop,
   onPlay,
   onNext,
@@ -37,6 +39,7 @@ export default function TransportBar({
   autoPlayDelay: number
   busy: boolean
   renderReplaceButton: (song: Row, label?: string) => ReactNode
+  onTrackTools: (target: TrackToolsTarget) => void
   onStop: () => void
   onPlay: () => void
   onNext: () => void
@@ -126,6 +129,15 @@ export default function TransportBar({
             <MaterialIcon name="more_horiz" />
           </button>
           <div id="host-more-menu" className={`host-more-menu${showHostMenu ? ' is-open' : ''}`}>
+            {currentPlaying && (
+              <button className="control-btn ghost" onClick={() => {
+                setShowHostMenu(false)
+                onTrackTools({ trackId: currentPlaying.track_id, title: currentPlaying.title, artist: currentPlaying.artist })
+              }} title="Rename or mark the playing track bad" aria-label="Track tools for the playing song">
+                <MaterialIcon name="build" />
+                <span className="host-more-label">Track tools</span>
+              </button>
+            )}
             <button className="control-btn ghost" onClick={() => { setShowHostMenu(false); void onRefresh() }} disabled={busy} title="Refresh" aria-label="Refresh">
               <MaterialIcon name="refresh" />
               <span className="host-more-label">Refresh</span>

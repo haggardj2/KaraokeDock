@@ -1,7 +1,7 @@
 # Singer identity and profile API
 
-Apply `migrations/021_singer_identity_and_crop.sql` through the normal deployment
-migration process before starting this server version. No live migration is
+Apply the database migrations (`migrations/init.sql`, then `migrations/upgrades.sql`,
+whose `021_singer_identity_and_crop` section adds these) before starting this server version. No live migration is
 performed by the application. It adds `users.singer_id`, the nullable JSONB
 `singers.profile_image_crop`, and an internal `profile_image_admin_override` flag.
 Existing unambiguous username/display-name singer matches are linked, legacy

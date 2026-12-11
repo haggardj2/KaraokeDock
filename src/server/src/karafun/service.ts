@@ -77,6 +77,12 @@ export class KarafunService {
     return toStatus(session);
   }
 
+  // Song details for up to 1000 IDs per call; unknown IDs are simply missing. Used by the
+  // catalog download (catalog.ts), which walks the whole ID range.
+  async songInfoBatch(ids: number[]): Promise<KarafunSongDetail[]> {
+    return this.withRetry((client) => client.songInfo(ids));
+  }
+
   async search(query: string, limit = 20): Promise<KarafunSearchResult[]> {
     const config = await this.getConfig();
     if (!config.enabled) throw new KarafunDisabledError();

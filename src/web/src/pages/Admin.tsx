@@ -6,6 +6,7 @@ import "./Admin.css";
 import { useAdmin } from "./admin/useAdmin";
 import OverviewSection from "./admin/OverviewSection";
 import LibrariesSection from "./admin/LibrariesSection";
+import BadTracksSection from "./admin/BadTracksSection";
 import BreakMusicSection from "./admin/BreakMusicSection";
 import SystemSection from "./admin/SystemSection";
 import GatewaySection from "./admin/GatewaySection";
@@ -183,6 +184,10 @@ export default function Admin() {
 
             <LibrariesSection admin={admin} />
 
+            {activeSection === "bad-tracks" && (
+              <BadTracksSection key={auth.sessionToken} sessionToken={auth.sessionToken} />
+            )}
+
             <BreakMusicSection admin={admin} />
 
             <SystemSection admin={admin} />
@@ -194,7 +199,7 @@ export default function Admin() {
             <UsersSection admin={admin} />
 
             {activeSection === "backup" && (
-              <BackupSection key={auth.sessionToken} sessionToken={auth.sessionToken} />
+              <BackupSection key={auth.sessionToken} sessionToken={auth.sessionToken} pickFolder={admin.stationFolderPicker && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) ? admin.pickFolderOnStation : undefined} />
             )}
 
             {!stationMode && activeSection === "social" && (

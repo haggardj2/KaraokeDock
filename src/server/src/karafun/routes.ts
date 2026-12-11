@@ -17,6 +17,7 @@ import {
   KarafunPreviewError,
   karafunService,
 } from './service.js';
+import { downloadKarafunCatalog, getKarafunCatalogStatus } from './catalog.js';
 
 export interface KarafunRouteDeps {
   adminGuard: RequestHandler;
@@ -39,7 +40,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function parseSongId(value: unknown): number | null {
+export function parseSongId(value: unknown): number | null {
   const songId = typeof value === 'number' ? value : Number(value);
   return Number.isSafeInteger(songId) && songId > 0 ? songId : null;
 }
@@ -79,7 +80,7 @@ export function parseByteRange(
   return { start, end };
 }
 
-function sendPublicError(
+export function sendPublicError(
   res: express.Response,
   error: unknown,
   fallback: string,
@@ -360,6 +361,29 @@ export function createKarafunRoutes(deps: KarafunRouteDeps): Router {
       } catch (error) {
         return sendPublicError(res, error, 'KaraFun image is not available');
       }
+    }),
+  );
+
+  // -----------------------------------------------------------------------
+  // Catalog copy for the Remote Requests Gateway (catalog.ts).
+  // -----------------------------------------------------------------------
+  router.get(
+    '/admin/karafun/catalog',
+    deps.adminGuard,
+    asyncHandler(async (_req, res) => res.json(await getKarafunCatalogStatus())),
+  );
+
+  // Starts a download and answers at once; the Admin page polls the status above.
+  router.post(
+    '/admin/karafun/catalog/refresh',
+    deps.adminGuard,
+    asyncHandler(async (_req, res) => {
+      const config = await getKarafunConfig();
+      if (!config.username || !config.passwordHash) {
+        return res.status(400).json({ error: 'Save a KaraFun account first.' });
+      }
+      void downloadKarafunCatalog().catch(() => {});
+      return res.status(202).json(await getKarafunCatalogStatus());
     }),
   );
 

@@ -1,5 +1,6 @@
 // web/src/pages/KaraokeNerds.tsx
 import React, { useEffect, useState } from "react";
+import { KaraokeNerdsIcon } from "../components/SourceIcons";
 import { api } from "../api";
 
 type KaraokeNerdsTrack = {
@@ -243,7 +244,8 @@ export default function KaraokeNerds() {
 
       <div className="card">
         <h1 style={{ marginTop: 0, marginBottom: 12 }}>
-          🌐 Karaoke Nerds Search
+          <KaraokeNerdsIcon size={32} style={{ marginRight: 10, verticalAlign: "-6px" }} />
+          Karaoke Nerds Search
         </h1>
 
         <div className="info-banner">

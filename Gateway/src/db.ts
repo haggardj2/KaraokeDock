@@ -134,6 +134,39 @@ function migrate(db: GatewayDb) {
 
     CREATE INDEX IF NOT EXISTS idx_singer_profiles_name ON singer_profiles(LOWER(requested_by));
 
+    -- KaraFun catalog copy sent by Station (PUT /api/station/karafun-catalog), searched on its own
+    -- so the much smaller library sync never has to carry it.
+    CREATE TABLE IF NOT EXISTS karafun_songs (
+      song_id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL,
+      artist TEXT,
+      year INTEGER,
+      duration_ms INTEGER,
+      explicit INTEGER NOT NULL DEFAULT 0,
+      last_sync_id TEXT
+    );
+
+    -- Contentless index over titles and artists with apostrophes removed, so "dont" and
+    -- "don't" both find "Don't Stop Believin'".
+    CREATE VIRTUAL TABLE IF NOT EXISTS karafun_fts USING fts5(title, artist, content='');
+
+    CREATE TRIGGER IF NOT EXISTS karafun_songs_ai AFTER INSERT ON karafun_songs BEGIN
+      INSERT INTO karafun_fts(rowid, title, artist)
+      VALUES (new.song_id, replace(replace(new.title, '''', ''), '’', ''), replace(replace(COALESCE(new.artist, ''), '''', ''), '’', ''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS karafun_songs_ad AFTER DELETE ON karafun_songs BEGIN
+      INSERT INTO karafun_fts(karafun_fts, rowid, title, artist)
+      VALUES ('delete', old.song_id, replace(replace(old.title, '''', ''), '’', ''), replace(replace(COALESCE(old.artist, ''), '''', ''), '’', ''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS karafun_songs_au AFTER UPDATE ON karafun_songs BEGIN
+      INSERT INTO karafun_fts(karafun_fts, rowid, title, artist)
+      VALUES ('delete', old.song_id, replace(replace(old.title, '''', ''), '’', ''), replace(replace(COALESCE(old.artist, ''), '''', ''), '’', ''));
+      INSERT INTO karafun_fts(rowid, title, artist)
+      VALUES (new.song_id, replace(replace(new.title, '''', ''), '’', ''), replace(replace(COALESCE(new.artist, ''), '''', ''), '’', ''));
+    END;
+
     CREATE TABLE IF NOT EXISTS gateway_meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

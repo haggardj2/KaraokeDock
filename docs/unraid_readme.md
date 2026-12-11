@@ -30,7 +30,7 @@ Recommended use:
 
 | Host path | Container path | Access | Purpose |
 |---|---:|---:|---|
-| `/mnt/user/karaoke/Karaoke Tracks` | `/media/karaoke` | Read-only | Local karaoke library |
+| `/mnt/user/karaoke/Karaoke Tracks` | `/media/karaoke` | Read/write | Local karaoke library. Read/write lets hosts rename badly named files and admins delete bad tracks; read-only also works without those two actions |
 | `/mnt/user/karaoke/downloads` | `/media/downloads` | Read/write | Downloaded/imported tracks |
 | `/mnt/user/karaoke/Break Music` | `/media/breakmusic` | Read-only | Break music |
 | `/mnt/user/appdata/karaokedock/images` | `/media/images` | Read/write | Uploaded player backgrounds |

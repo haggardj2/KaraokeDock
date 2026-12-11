@@ -15,6 +15,8 @@ export type Stats = {
   artists: number;
   tracks: number;
   queued: number;
+  breakTracks?: number;
+  breakPlaylists?: number;
   lastScan?: any;
 };
 export type FolderItem = { name: string; path: string; isDirectory: boolean };
@@ -93,13 +95,14 @@ export const LIBRARY_PARSE_MODE_OPTIONS: Array<{
   },
 ];
 
-export type AdminSection = "overview" | "libraries" | "break" | "system" | "gateway" | "users" | "social" | "oidc" | "backup" | "karafun";
+export type AdminSection = "overview" | "libraries" | "bad-tracks" | "break" | "system" | "gateway" | "users" | "social" | "oidc" | "backup" | "karafun";
 
 export const ADMIN_SECTION_STORAGE_KEY = "karaokedock.admin.section";
 
 export const ADMIN_SECTIONS: Array<{ id: AdminSection; label: string; icon: string; description: string }> = [
   { id: "overview", label: "Overview", icon: "bar_chart", description: "Library and queue statistics" },
   { id: "libraries", label: "Media Libraries", icon: "library_music", description: "Karaoke folders and how they are scanned" },
+  { id: "bad-tracks", label: "Bad Tracks", icon: "report", description: "Songs hosts marked as not working" },
   { id: "break", label: "Break Music", icon: "music_note", description: "Break music folders and saved playlists" },
   { id: "system", label: "System", icon: "settings", description: "Requests, downloads, background tasks and logging" },
   { id: "karafun", label: "KaraFun", icon: "queue_music", description: "KaraFun account and online catalog" },

@@ -1,0 +1,38 @@
+.profile-dialog.track-tools-dialog { width: min(520px, calc(100vw - 24px)); }
+.track-tools-form { display: grid; gap: 12px; }
+.track-tools-form p { margin: 0; line-height: 1.5; }
+.track-tools-song { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.track-tools-song span { color: var(--color-text-secondary, #aaa); font-size: 14px; }
+.track-tools-song code, .track-tools-preview code {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--color-bg-secondary, #252532);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.track-tools-help { color: var(--color-text-secondary, #aaa); font-size: 13px; }
+.track-tools-note { padding: 8px 10px; border-radius: 8px; background: var(--color-danger-soft, rgba(239, 68, 68, 0.15)); font-size: 13px; }
+.track-tools-preview { font-size: 13px; color: var(--color-text-secondary, #aaa); }
+.track-tools-form label { display: grid; gap: 6px; font-size: 14px; }
+.track-tools-form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border, #444);
+  border-radius: 8px;
+  background: var(--color-bg-secondary, #252532);
+  color: inherit;
+  font: inherit;
+}
+.track-tools-actions { display: grid; gap: 8px; }
+.track-tools-actions > button { display: flex; align-items: center; gap: 10px; padding: 12px; text-align: left; }
+.track-tools-actions > button.danger { color: var(--color-danger, #ef4444); }
+.track-tools-reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+.track-tools-reasons button { padding: 6px 10px; border-radius: 999px; font-size: 13px; }
+.track-tools-reasons button.selected { background: var(--color-accent-soft, rgba(99, 102, 241, 0.2)); border-color: var(--color-accent, #6366f1); }
+.track-tools-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.track-tools-footer .primary { background: var(--color-accent, #6366f1); color: white; }
+.track-tools-footer .primary.danger { background: var(--color-danger, #ef4444); }

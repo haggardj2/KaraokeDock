@@ -18,7 +18,8 @@ export function usePlayerBackground() {
     (playerBackgroundSettings.mode === "image" &&
       !!playerBackgroundSettings.imageUrl) ||
     (playerBackgroundSettings.mode === "slideshow" &&
-      playerBackgroundSettings.slideshowImages.length > 0);
+      playerBackgroundSettings.slideshowImages.length > 0) ||
+    playerBackgroundSettings.mode === "visualizer";
 
   useEffect(() => {
     setPlayerBackgroundSlideIndex(0);

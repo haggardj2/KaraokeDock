@@ -41,6 +41,16 @@ export default function OverviewSection({ admin }: { admin: AdminState }) {
                   <span className="stat-label">Queued</span>
                 </div>
                 <div className="stat-pill">
+                  <MaterialIcon name="library_music" className="stat-icon" />
+                  <span className="stat-value">{stats?.breakTracks ?? "—"}</span>
+                  <span className="stat-label">Break Tracks</span>
+                </div>
+                <div className="stat-pill">
+                  <MaterialIcon name="playlist_play" className="stat-icon" />
+                  <span className="stat-value">{stats?.breakPlaylists ?? "—"}</span>
+                  <span className="stat-label">Break Playlists</span>
+                </div>
+                <div className="stat-pill">
                   <MaterialIcon name="schedule" className="stat-icon" />
                   <span className="stat-value" style={{ fontSize: 14 }}>
                     {stats?.lastScan?. finishedAt

@@ -93,7 +93,7 @@ async function schedule(client: PoolClient, rotation: LiveRotation | null, persi
   const previous = songs.find((song) => song.status === 'playing')
     ?? (await client.query<LiveSong>(
       `SELECT id, singer_id, requested_by FROM queue
-        WHERE status = 'done' ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1`,
+        WHERE status = 'done' AND archived_at IS NULL ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1`,
     )).rows[0];
   const members = (await client.query<{
     singer_id: string; status: string; singer_status: string; position: number | null;
@@ -102,7 +102,7 @@ async function schedule(client: PoolClient, rotation: LiveRotation | null, persi
     `SELECT s.id AS singer_id, s.status AS singer_status, rs.status, rs.position,
             GREATEST(rs.last_sang_at, s.last_sang_at,
               CASE WHEN $2 = 'move_to_end' THEN
-                (SELECT MAX(finished_at) FROM queue WHERE singer_id = s.id AND status = 'skipped')
+                (SELECT MAX(finished_at) FROM queue WHERE singer_id = s.id AND status = 'skipped' AND archived_at IS NULL)
               END) AS last_sang_at,
             COALESCE(rs.joined_at, s.joined_at) AS joined_at,
             rs.current_round_joined, rs.last_round_sang
@@ -349,14 +349,20 @@ export async function deleteLiveQueueSong(queueId: number): Promise<boolean> {
   });
 }
 
+/**
+ * Ends the show: unsung songs are removed, and finished songs (done, skipped, removed) are
+ * archived. Archived rows stay as singer history but no longer count for the live queue,
+ * rotation order or per-show stats.
+ */
 export async function clearLiveQueue(): Promise<void> {
   await withQueueTransaction(async (client) => {
     await getRotation(client);
     await client.query(
       `UPDATE singers SET total_songs_sung = 0, last_sang_at = NULL
-        WHERE id IN (SELECT singer_id FROM queue WHERE singer_id IS NOT NULL)`,
+        WHERE id IN (SELECT singer_id FROM queue WHERE singer_id IS NOT NULL AND archived_at IS NULL)`,
     );
-    await client.query(`DELETE FROM queue`);
+    await client.query(`DELETE FROM queue WHERE status IN ('queued', 'playing')`);
+    await client.query(`UPDATE queue SET archived_at = NOW() WHERE archived_at IS NULL`);
     await savePlayerPlayback(client, null);
     await client.query(
       `UPDATE rotation_singers SET total_songs_sung = 0, last_sang_at = NULL,

@@ -1,6 +1,7 @@
 import type { Dispatch, MouseEvent, RefObject, SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import KarafunLogo from "../../components/KarafunLogo";
+import { KaraokeNerdsIcon } from "../../components/SourceIcons";
 import { MAX_KEY_ADJUSTMENT, MIN_KEY_ADJUSTMENT, formatCount, formatTrackKind } from "./helpers";
 import type { KarafunTrack } from "./karafunTypes";
 import type { CombinedSearchGroup, CombinedSearchTrack, KaraokeNerdsTrack, LyricsData, VersionPicker } from "./types";
@@ -79,11 +80,9 @@ export default function SongResultCard({ group, idx, actions }: {
       : firstTrack.type === "online"
         ? firstTrack.brand || "Karaoke Version"
         : firstTrack.discId || "";
+  // "Online" (Karaoke Nerds) is drawn with its icon in front, so it is kept out of this text.
   const metaLine = [
     group.artist || "Unknown Artist",
-    firstTrack.type === "online"
-      ? "🌐 Online"
-      : null,
     versionText,
     firstTrack.type === "local" ? formatTrackKind(firstTrack.kind) : null,
   ]
@@ -110,7 +109,7 @@ export default function SongResultCard({ group, idx, actions }: {
             <span
               className={`meta-tag ${hasExternal ? "brand" : ""}`}
             >
-              {hasOnlineVideo ? "🌐 " : ""}
+              {hasOnlineVideo && <KaraokeNerdsIcon size={13} style={{ marginRight: 4 }} />}
               {formatCount(group.versions.length, "version")}
             </span>
           ) : (
@@ -208,7 +207,15 @@ export default function SongResultCard({ group, idx, actions }: {
                 </div>
                 <div className="action-menu-body">
                   <p className="action-menu-meta">
-                    {metaLine}
+                    {firstTrack.type === "online" ? (
+                      <>
+                        {group.artist || "Unknown Artist"}
+                        {" · "}
+                        <KaraokeNerdsIcon size={14} style={{ marginRight: 4 }} />
+                        Online
+                        {versionText ? ` · ${versionText}` : null}
+                      </>
+                    ) : metaLine}
                     {firstTrack.type === "karafun" && (
                       <>
                         {" · "}

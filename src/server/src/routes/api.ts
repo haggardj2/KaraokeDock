@@ -3,7 +3,7 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs/promises';
 import { isSongQueuedByOtherSinger } from '../queueDuplicates.js';
-import { getOrderedBreakTracks, isPositiveTrackId, rotateBreakPlaylistToFront, saveBreakMusicPlaylist, validateBreakTrackIds, type BreakMusicTrackRow } from '../breakMusicPlaylists.js';
+import { getOrderedBreakTracks, isPositiveTrackId, relinkBreakPlaylists, rotateBreakPlaylistToFront, saveBreakMusicPlaylist, validateBreakTrackIds, type BreakMusicTrackRow } from '../breakMusicPlaylists.js';
 import {
   query,
   ensureHelpfulIndexes,
@@ -33,7 +33,7 @@ import {
   extractTrackDuration,
   extractAudioMetadata
 } from '../scanner';
-import { getMediaRoots, resolveExistingMediaPath } from './media';
+import { getMediaRoots, resolveExistingMediaPath, setStationFolderRoots } from './media';
 import {
   DEFAULT_LIBRARY_PARSE_MODE,
   isLibraryParseMode,
@@ -44,9 +44,12 @@ import { searchKaraokeNerds } from '../karaoke-nerds';
 import crypto from 'crypto';
 import * as oidc from 'openid-client';
 import { authLimiter, searchLimiter, queueLimiter, karafunMediaLimiter } from '../middleware/rateLimiters';
-import { createKarafunRoutes } from '../karafun/routes.js';
+import { createKarafunRoutes, parseSongId as parseKarafunSongId, sendPublicError as sendKarafunError } from '../karafun/routes.js';
+import { karafunService } from '../karafun/service.js';
+import { getKarafunCatalogRows, getKarafunCatalogStatus, refreshKarafunCatalogIfStale } from '../karafun/catalog.js';
 import { karafunPreparedService } from '../karafun/prepared.js';
 import { setLogLevel, logger, logRequestFailure, type LogLevel } from '../logger';
+import { getRecentLogText } from '../consoleTimestamps.js';
 import {
   syncBackgroundTaskState,
   syncDurationProcessingTaskState,
@@ -54,7 +57,7 @@ import {
   syncDownloadScanTaskState,
   syncBreakMusicScanTaskState,
 } from '../backgroundTasks';
-import { findOrCreateSinger, ensureSingerInActiveRotation, normalizeSingerName, normalizeSingerUuid, type SingerRow } from '../queueIdentity.js';
+import { claimInactiveSingerName, findOrCreateSinger, ensureSingerInActiveRotation, normalizeSingerName, normalizeSingerUuid, type SingerRow } from '../queueIdentity.js';
 import { parseZipMediaRef } from '../zipMediaRef.js';
 import { buildOidcGrantCallbackUrl } from '../oidcRedirect.js';
 import { getOidcProfileClaims, getOidcGroupRole } from '../oidcProfile.js';
@@ -112,6 +115,10 @@ import {
   DownloadScanAlreadyInProgressError,
   scanDownloadLocation,
 } from '../ytdlp.js';
+import {
+  assertTrackRequestable, deleteBadTrackFiles, getTrackToolsInfo, listBadTracks, markExternalTrackBad,
+  markTrackBad, renameTrackFiles, restoreBadTrack, withoutBadVideos,
+} from '../trackTools.js';
 
 ensureHelpfulIndexes().catch(e => console.error('ensureHelpfulIndexes failed', e));
 
@@ -137,6 +144,29 @@ function normalizeRequestTheme(value: unknown): RequestTheme {
 }
 
 const DEFAULT_BREAK_PLAYLISTS_FOLDER = process.env.BREAK_MUSIC_PLAYLISTS_FOLDER || '/media/playlists';
+
+// Station: library and break music folders chosen in Admin may be played from (see media.ts).
+// Refreshed at startup, after Admin adds or removes one, and every minute (covers restores).
+async function refreshStationFolderRoots() {
+  if (process.env.STATION_MODE !== 'true') return;
+  try {
+    const result = await query<{ path: string }>(
+      `SELECT path FROM libraries UNION SELECT path FROM break_music_folders`
+    );
+    // Station's own downloads (YouTube fallbacks and Karaoke Nerds songs) live in its data folder,
+    // which is usually outside the media folders chosen in Station; they must still play.
+    const downloadLocation = String(
+      (await getSetting('ytdlp.download_location')) || process.env.YTDLP_DOWNLOAD_LOCATION || '',
+    ).trim();
+    setStationFolderRoots([...result.rows.map((row) => row.path), ...(downloadLocation ? [downloadLocation] : [])]);
+  } catch (error) {
+    logger.warn('[media] Could not load library folders as allowed media folders:', error);
+  }
+}
+if (process.env.STATION_MODE === 'true') {
+  void refreshStationFolderRoots();
+  setInterval(() => void refreshStationFolderRoots(), 60_000).unref();
+}
 const DEFAULT_IMAGE_UPLOADS_DIR = process.env.IMAGE_UPLOADS_DIR || '/media/images';
 const PLAYER_BACKGROUND_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const PLAYER_BACKGROUND_SLIDESHOW_MAX_IMAGES = 30;
@@ -155,7 +185,7 @@ const PLAYER_BACKGROUND_IMAGE_EXTENSION_MIME_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
 };
-type PlayerBackgroundMode = 'default' | 'image' | 'slideshow';
+type PlayerBackgroundMode = 'default' | 'image' | 'slideshow' | 'visualizer';
 type PlayerBackgroundTransitionStyle = 'fade' | 'slide' | 'zoom';
 type StoredPlayerBackgroundImage = {
   id: string;
@@ -289,7 +319,7 @@ async function writePlayerBackgroundImageFile(buffer: Buffer, mime: string): Pro
 }
 
 function normalizePlayerBackgroundMode(value: unknown): PlayerBackgroundMode {
-  if (value === 'image' || value === 'slideshow') return value;
+  if (value === 'image' || value === 'slideshow' || value === 'visualizer') return value;
   return 'default';
 }
 
@@ -393,7 +423,9 @@ async function getPlayerBackgroundSettingsResponse() {
       ? 'image'
       : mode === 'slideshow' && slideshowImages.length > 0
         ? 'slideshow'
-        : 'default';
+        : mode === 'visualizer'
+          ? 'visualizer'
+          : 'default';
   return {
     mode: responseMode,
     imageUrl: imageInfo ? getPlayerBackgroundImageUrl(imageInfo.updatedAt) : null,
@@ -654,6 +686,7 @@ async function getRemoteGatewaySettingsPayload() {
   return {
     'libraries.local_enabled': await getSetting('libraries.local_enabled') !== false,
     'libraries.external_enabled': await getSetting('libraries.external_enabled') !== false,
+    'libraries.karafun_enabled': await getSetting('libraries.karafun_enabled') === true,
     'requests.acceptance': await getSetting('requests.acceptance') || 'local',
     'requests.local_browse_enabled': await getSetting('requests.local_browse_enabled') !== false,
     'requests.theme': await getSetting('requests.theme') || 'midnight',
@@ -737,6 +770,47 @@ async function pushRemoteGatewayCatalog(config: RemoteGatewayConfig) {
   };
 }
 
+// The KaraFun catalog copy (karafun/catalog.ts) goes to the Gateway on its own, and only when
+// the Gateway reports a different version, since it is far larger than the local library.
+const REMOTE_GATEWAY_KARAFUN_CHUNK_SIZE = 2000;
+
+async function pushRemoteGatewayKarafunCatalog(config: RemoteGatewayConfig) {
+  void refreshKarafunCatalogIfStale();
+  if (await getSetting('libraries.karafun_enabled') !== true) return null;
+  const local = await getKarafunCatalogStatus();
+  if (!local.version || local.running) return null;
+  const gatewayStatus = await getRemoteGatewayStatus(config);
+  if (gatewayStatus?.karafunCatalogVersion === local.version) return null;
+
+  const songs = await getKarafunCatalogRows();
+  const syncId = `karafun-${Date.now()}-${crypto.randomUUID()}`;
+  const chunkCount = Math.max(1, Math.ceil(songs.length / REMOTE_GATEWAY_KARAFUN_CHUNK_SIZE));
+  let accepted = 0;
+  for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
+    const chunk = songs.slice(chunkIndex * REMOTE_GATEWAY_KARAFUN_CHUNK_SIZE, (chunkIndex + 1) * REMOTE_GATEWAY_KARAFUN_CHUNK_SIZE);
+    const response = await callRemoteGateway(config, '/api/station/karafun-catalog', {
+      method: 'PUT',
+      body: JSON.stringify({
+        syncId,
+        version: local.version,
+        chunkIndex,
+        chunkCount,
+        songs: chunk.map((song) => ({
+          id: song.song_id,
+          title: song.title,
+          artist: song.artist,
+          year: song.year,
+          durationSec: song.duration_sec,
+          explicit: song.explicit,
+        })),
+      }),
+    });
+    accepted += Number(response?.accepted || 0);
+  }
+  logger.info(`[remoteGateway] KaraFun catalog sent to the Gateway: ${accepted.toLocaleString()} songs`);
+  return { songs: songs.length, accepted, chunks: chunkCount, version: local.version };
+}
+
 async function pushRemoteGatewayQueueSnapshot(config: RemoteGatewayConfig) {
   const queue = await query<{
     id: string;
@@ -762,7 +836,7 @@ async function pushRemoteGatewayQueueSnapshot(config: RemoteGatewayConfig) {
        JOIN tracks t ON t.id = q.track_id
        LEFT JOIN artists a ON a.id = t.artist_id
        LEFT JOIN singers s ON s.id = q.singer_id
-      WHERE q.status <> 'removed'
+      WHERE q.status <> 'removed' AND q.archived_at IS NULL
       ORDER BY q.position, q.created_at`,
   );
 
@@ -799,6 +873,22 @@ async function queueRemoteGatewayRequest(request: RemoteGatewayPendingRequest): 
   const keyAdjustment = toInt(request.keyAdjustment) ?? 0;
   if (!validateKeyAdjustment(keyAdjustment)) {
     return { status: 'rejected', error: 'keyAdjustment must be between -6 and 6' };
+  }
+
+  // KaraFun songs from the Gateway's catalog copy arrive as karafun:<song id>; prepare them the
+  // way Requests › KaraFun does, with Station's own KaraFun session.
+  const karafunSongId = /^karafun:(\d+)$/.exec(String(request.externalUrl || request.trackId || ''))?.[1];
+  if (karafunSongId) {
+    if (await getSetting('libraries.karafun_enabled') !== true) {
+      return { status: 'rejected', error: 'KaraFun is disabled' };
+    }
+    try {
+      const prepared = await karafunService.prepareTrack(Number(karafunSongId));
+      request = { ...request, trackId: Number(prepared.track.id), externalUrl: null };
+    } catch (error) {
+      logger.warn(`[remoteGateway] KaraFun song ${karafunSongId} could not be prepared:`, error);
+      return { status: 'rejected', error: 'This KaraFun song is not available right now' };
+    }
   }
 
   let trackId = Number(request.trackId);
@@ -838,10 +928,19 @@ async function queueRemoteGatewayRequest(request: RemoteGatewayPendingRequest): 
     return { status: 'rejected', error: 'Local library is disabled' };
   }
 
-  const singer = await findOrCreateSinger(requestedBy, normalizeSingerUuid(request.singerUuid));
   const singerUuid = normalizeSingerUuid(request.singerUuid);
+  if (singerUuid) {
+    const claimedId = await claimInactiveSingerName(requestedBy, singerUuid);
+    if (claimedId !== null) {
+      logger.info(`[remoteGateway] Gateway profile took over inactive singer "${requestedBy}" (singer ${claimedId}).`);
+    }
+  }
+  const singer = await findOrCreateSinger(requestedBy, singerUuid);
   if (singerUuid && singer.public_uuid !== singerUuid) {
-    return { status: 'rejected', error: 'Singer name belongs to another profile' };
+    return {
+      status: 'rejected',
+      error: `The name "${requestedBy}" is already in use by another singer here. Please use a different name`,
+    };
   }
   const singerId = singer.id;
   await applyImportedSingerProfile(singer.id, request.profile);
@@ -898,6 +997,8 @@ async function pullRemoteGatewayRequests(config: RemoteGatewayConfig) {
       results.queued += 1;
     } else {
       results.rejected += 1;
+      const song = [request.artist, request.title].filter(Boolean).join(' - ') || request.externalUrl || request.trackId;
+      logger.warn(`[remoteGateway] rejected request from "${String(request.requestedBy ?? '').trim()}" for ${song}: ${result.error || 'no reason given'}`);
     }
     await callRemoteGateway(config, `/api/station/requests/${encodeURIComponent(request.id)}/ack`, {
       method: 'POST',
@@ -1047,6 +1148,13 @@ async function runRemoteGatewaySync(options: { includeCatalog: boolean }) {
   if (catalog) {
     remoteGatewayLastCatalogSync = Date.now();
   }
+  // A KaraFun catalog failure must not stop requests from flowing.
+  const karafunCatalog = options.includeCatalog
+    ? await pushRemoteGatewayKarafunCatalog(config).catch((error) => {
+      logger.warn('[remoteGateway] KaraFun catalog push failed:', error);
+      return null;
+    })
+    : null;
   const pulledRequests = await pullRemoteGatewayRequests(config);
   const profiles = await pullRemoteGatewaySingerProfiles(config);
   const queueActions = await pullRemoteGatewayQueueActions(config);
@@ -1057,6 +1165,7 @@ async function runRemoteGatewaySync(options: { includeCatalog: boolean }) {
     gatewayUrl: config.url,
     settings,
     catalog,
+    karafunCatalog,
     pulledRequests,
     profiles,
     queueActions,
@@ -1624,9 +1733,20 @@ function sanitizePlaylistFilename(name: string) {
   return reservedNames.has(fallbackSafe.toUpperCase()) ? `${fallbackSafe}-playlist` : fallbackSafe;
 }
 
+// A database brought over from Docker still names the container's /media/playlists; Station
+// keeps its playlists in its own data folder instead.
+function effectiveBreakPlaylistsFolder(saved: unknown): string {
+  const folder = String(saved || '').trim();
+  if (!folder || (process.env.STATION_MODE === 'true' && folder === '/media/playlists')) return DEFAULT_BREAK_PLAYLISTS_FOLDER;
+  return folder;
+}
+
+async function getBreakPlaylistsFolder() {
+  return path.resolve(effectiveBreakPlaylistsFolder(await getSetting('break_music.playlists_folder')));
+}
+
 async function writeBreakMusicPlaylistFile(name: string, tracks: BreakMusicTrackRow[]) {
-  const playlistsFolder = String(await getSetting('break_music.playlists_folder') || DEFAULT_BREAK_PLAYLISTS_FOLDER).trim() || DEFAULT_BREAK_PLAYLISTS_FOLDER;
-  const resolvedFolder = path.resolve(playlistsFolder);
+  const resolvedFolder = await getBreakPlaylistsFolder();
   await fs.mkdir(resolvedFolder, { recursive: true });
 
   const lines = ['#EXTM3U'];
@@ -2622,6 +2742,7 @@ apiRouter.post(
       libPath,
       parseMode,
     ]);
+    await refreshStationFolderRoots();
     res.json({ ok: true });
   })
 );
@@ -2652,6 +2773,7 @@ apiRouter.delete(
     if (!row || Number(row.deleted_libraries) === 0) {
       return res.status(404).json({ error: 'Library not found' });
     }
+    await refreshStationFolderRoots();
     res.json({ ok: true, detachedTracks: Number(row.detached_tracks) });
   })
 );
@@ -2684,20 +2806,39 @@ apiRouter.get(
   '/admin/stats',
   adminGuard,
   ah(async (_req, res) => {
-    const [{ lastScan }, artists, tracks, queued] = await Promise.all([
+    const [{ lastScan }, artists, tracks, queued, breakTracks, breakPlaylists] = await Promise.all([
       getLibraryScanStatus(),
       query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM artists`),
       query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM tracks`),
       // Songs still waiting to be sung; done, skipped and removed rows stay in the table as history.
       query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM queue WHERE status = 'queued'`),
+      query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM break_music_tracks`),
+      query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM break_music_playlists`),
     ]);
     res.json({
       artists: Number(artists.rows[0].c),
       tracks: Number(tracks.rows[0].c),
       queued: Number(queued.rows[0].c),
+      breakTracks: Number(breakTracks.rows[0].c),
+      breakPlaylists: Number(breakPlaylists.rows[0].c),
       lastScan,
     });
   })
+);
+
+// ===================== SERVER LOG DOWNLOAD =====================
+
+// The console output kept in memory since the server started, as a text file.
+apiRouter.get(
+  '/admin/logs/download',
+  adminGuard,
+  (_req, res) => {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="karaokedock-server-${stamp}.log"`);
+    res.send(getRecentLogText() || 'No log lines have been recorded since the server started.\n');
+  }
 );
 
 // ===================== SEARCH =====================
@@ -2849,7 +2990,7 @@ apiRouter.get(
                  END AS rank
             FROM tracks t
             LEFT JOIN artists a ON a.id = t.artist_id
-           WHERE (t.source IS NULL OR t.source = 'local')
+           WHERE (t.source IS NULL OR t.source = 'local') AND t.bad_marked_at IS NULL
                  AND (${rankedSearchConditions})
                  ${filterConditions}
         )
@@ -2882,7 +3023,7 @@ apiRouter.get(
                a.name AS artist
           FROM tracks t
           LEFT JOIN artists a ON a.id = t.artist_id
-         WHERE (t.source IS NULL OR t.source = 'local')
+         WHERE (t.source IS NULL OR t.source = 'local') AND t.bad_marked_at IS NULL
            AND (${fallbackSearchConditions})
             ${filterConditions}
          ORDER BY
@@ -2954,7 +3095,7 @@ apiRouter.get(
                 ) AS combined_score
            FROM tracks t
            LEFT JOIN artists a ON a.id = t.artist_id
-          WHERE (t.source IS NULL OR t.source = 'local')
+          WHERE (t.source IS NULL OR t.source = 'local') AND t.bad_marked_at IS NULL
             AND ($4::text IS NULL OR t.kind::text = $4)
        ),
        ranked AS (
@@ -3023,7 +3164,7 @@ apiRouter.get(
                  CASE WHEN ${letterSql} = '#' THEN 1 ELSE 0 END AS sort_group
             FROM tracks t
             LEFT JOIN artists a ON a.id = t.artist_id
-           WHERE (t.source IS NULL OR t.source = 'local')
+           WHERE (t.source IS NULL OR t.source = 'local') AND t.bad_marked_at IS NULL
              AND ${columnSql} IS NOT NULL
              AND BTRIM(${columnSql}) <> ''
              ${kindClause}
@@ -3078,7 +3219,7 @@ apiRouter.get(
                  LOWER(a.name) AS sort_artist
             FROM tracks t
             LEFT JOIN artists a ON a.id = t.artist_id
-           WHERE (t.source IS NULL OR t.source = 'local')
+           WHERE (t.source IS NULL OR t.source = 'local') AND t.bad_marked_at IS NULL
              AND a.name IS NOT NULL
              AND BTRIM(a.name) <> ''
              AND ${browseClause}
@@ -3144,7 +3285,7 @@ apiRouter.get(
              a.name AS artist
         FROM tracks t
         LEFT JOIN artists a ON a.id = t.artist_id
-       WHERE (t.source IS NULL OR t.source = 'local')
+       WHERE (t.source IS NULL OR t.source = 'local') AND t.bad_marked_at IS NULL
          AND t.title IS NOT NULL
          AND BTRIM(t.title) <> ''
          AND ${browseClause}
@@ -3200,7 +3341,7 @@ apiRouter.get(
              a.name AS artist
         FROM tracks t
         LEFT JOIN artists a ON a.id = t.artist_id
-       WHERE (t.source IS NULL OR t.source = 'local')
+       WHERE (t.source IS NULL OR t.source = 'local') AND t.bad_marked_at IS NULL
          AND a.name IS NOT NULL
          AND LOWER(BTRIM(a.name)) = LOWER(BTRIM($1))
          ${kindClause}
@@ -3242,7 +3383,7 @@ apiRouter.get(
     if (!q) return res.json([]);
 
     const results = await searchKaraokeNerds(q);
-    res.json(results);
+    res.json(await withoutBadVideos(results));
   })
 );
 
@@ -3262,6 +3403,7 @@ apiRouter.post(
     if (!title || !url) {
       return res.status(400).send('title and url required');
     }
+    await assertTrackRequestable(null, String(url));
     const singer = await resolveQueueRequester(req.headers['x-session-token'], req.body);
 
     // Import upsertArtist and upsertExternalTrack
@@ -4077,6 +4219,7 @@ apiRouter.get(
            JOIN tracks t ON t.id = q.track_id
            LEFT JOIN artists a ON a.id = t.artist_id
           WHERE q.status != 'removed'
+            AND q.archived_at IS NULL
             AND q.singer_id = $1
           ORDER BY CASE q.status WHEN 'playing' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, q.position`,
         [authenticatedSinger.id],
@@ -4093,6 +4236,7 @@ apiRouter.get(
          JOIN tracks t ON t.id = q.track_id
          LEFT JOIN artists a ON a.id = t.artist_id
         WHERE q.status != 'removed'
+          AND q.archived_at IS NULL
           AND (q.singer_id = $1 OR (q.singer_id IS NULL AND
             LOWER(REGEXP_REPLACE(TRIM(q.requested_by), '\\s+', ' ', 'g')) = $2))
         ORDER BY CASE q.status WHEN 'playing' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, q.position`,
@@ -4355,6 +4499,7 @@ apiRouter.get(
         JOIN tracks t ON t.id = q.track_id
         LEFT JOIN artists a ON a.id = t.artist_id
         LEFT JOIN singers s ON s.id = q.singer_id
+       WHERE q.archived_at IS NULL
        ORDER BY q.position
       `
     );
@@ -4376,8 +4521,8 @@ apiRouter.post(
     const singer = await resolveQueueRequester(req.headers['x-session-token'], req.body);
 
     // Check if the track is from local library or external
-    const trackInfo = await query<{ source: string | null }>(
-      'SELECT source FROM tracks WHERE id = $1',
+    const trackInfo = await query<{ source: string | null; bad_marked_at?: Date | null }>(
+      'SELECT source, bad_marked_at FROM tracks WHERE id = $1',
       [trackId]
     );
     
@@ -4386,6 +4531,9 @@ apiRouter.post(
     }
     
     const track = trackInfo.rows[0];
+    if (track.bad_marked_at) {
+      return res.status(409).json({ error: 'This song was marked as not working and cannot be requested' });
+    }
     const isExternal = track.source && track.source !== 'local';
     
     // Check library settings
@@ -4595,12 +4743,24 @@ apiRouter.post(
     const id = toInt(req.body?.id);
     const requestedTrackId = toInt(req.body?.trackId);
     const external = req.body?.external;
+    const karafunSongId = req.body?.karafunSongId != null ? parseKarafunSongId(req.body.karafunSongId) : null;
     if (id == null) return res.status(400).send('id required');
+    if (req.body?.karafunSongId != null && karafunSongId == null) return res.status(400).send('karafunSongId is invalid');
 
     let trackId: number | null = null;
-    if (requestedTrackId != null) {
+    if (karafunSongId != null) {
+      if (await getSetting('libraries.karafun_enabled') !== true) {
+        return res.status(403).json({ error: 'KaraFun is disabled' });
+      }
+      try {
+        trackId = Number((await karafunService.prepareTrack(karafunSongId)).track.id);
+      } catch (error) {
+        return sendKarafunError(res, error, 'KaraFun media could not be prepared');
+      }
+    } else if (requestedTrackId != null) {
       const found = await query<{ id: number }>(`SELECT id FROM tracks WHERE id = $1 LIMIT 1`, [requestedTrackId]);
       if (found.rows.length === 0) return res.status(404).send('Track not found');
+      await assertTrackRequestable(requestedTrackId);
       trackId = requestedTrackId;
     } else if (external && typeof external === 'object') {
       const title = String(external.title ?? '').trim();
@@ -4609,6 +4769,7 @@ apiRouter.post(
       const source = String(external.source ?? 'karaoke-nerds').trim() || 'karaoke-nerds';
       const discId = String(external.discId ?? external.brand ?? '').trim();
       if (!title || !url) return res.status(400).send('external.title and external.url are required');
+      await assertTrackRequestable(null, url);
       const { upsertArtist, upsertExternalTrack } = await import('../db');
       const artistId = artist ? await upsertArtist(artist) : null;
       const track = await upsertExternalTrack({
@@ -4624,8 +4785,8 @@ apiRouter.post(
       return res.status(400).send('trackId or external track is required');
     }
 
-    const current = await query<{ id: number; status: string }>(
-      `SELECT id, status FROM queue WHERE id = $1 LIMIT 1`,
+    const current = await query<{ id: number; status: string; key_adjustment: number | null }>(
+      `SELECT id, status, key_adjustment FROM queue WHERE id = $1 LIMIT 1`,
       [id]
     );
     if (current.rows.length === 0) return res.status(404).send('Queue item not found');
@@ -4638,6 +4799,8 @@ apiRouter.post(
         WHERE id = $2`,
       [trackId, id]
     );
+    // Mix the KaraFun song at the queued key now, so it is ready when the Player loads it.
+    if (karafunSongId != null) karafunPreparedService.prepareInBackground(karafunSongId, current.rows[0].key_adjustment ?? 0);
 
     if (wasPlaying) {
       postQueueUpdate('player.play');
@@ -4646,6 +4809,99 @@ apiRouter.post(
       postQueueUpdate('queue.updated');
     }
     res.json({ ok: true, trackId, wasPlaying });
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Host track tools: rename a local track's file(s) to its library's filename format, or mark a
+// track bad so it is hidden from search until an admin restores it or deletes its file(s).
+// ---------------------------------------------------------------------------
+async function hostName(res: express.Response): Promise<string | null> {
+  const userId = Number(res.locals.user?.userId);
+  if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+  const user = await getUserById(userId);
+  return user ? (user.display_name?.trim() || user.username) : null;
+}
+
+apiRouter.get(
+  '/tracks/:id/tools',
+  hostGuard,
+  ah(async (req, res) => {
+    const id = toInt(req.params.id);
+    if (id == null) return res.status(400).json({ error: 'track id required' });
+    res.json(await getTrackToolsInfo(id));
+  })
+);
+
+apiRouter.post(
+  '/tracks/:id/rename',
+  hostGuard,
+  ah(async (req, res) => {
+    const id = toInt(req.params.id);
+    if (id == null) return res.status(400).json({ error: 'track id required' });
+    const field = (value: unknown) => (typeof value === 'string' ? value : null);
+    const result = await renameTrackFiles(id, {
+      discId: field(req.body?.discId), artist: field(req.body?.artist), title: field(req.body?.title),
+    });
+    if (!result.unchanged) {
+      logger.info(`[tracks] Track ${id} renamed to "${result.fileName}" by ${await hostName(res) ?? 'host'}`);
+      postQueueUpdate('queue.updated');
+    }
+    res.json(result);
+  })
+);
+
+apiRouter.post(
+  '/tracks/bad-external',
+  hostGuard,
+  ah(async (req, res) => {
+    const result = await markExternalTrackBad(req.body ?? {}, await hostName(res));
+    postQueueUpdate('queue.updated');
+    res.json(result);
+  })
+);
+
+apiRouter.post(
+  '/tracks/:id/bad',
+  hostGuard,
+  ah(async (req, res) => {
+    const id = toInt(req.params.id);
+    if (id == null) return res.status(400).json({ error: 'track id required' });
+    const by = await hostName(res);
+    const result = await markTrackBad(id, req.body?.reason, by);
+    logger.info(`[tracks] Track ${id} marked bad by ${by ?? 'host'}`);
+    postQueueUpdate('queue.updated');
+    res.json(result);
+  })
+);
+
+apiRouter.get(
+  '/admin/bad-tracks',
+  adminGuard,
+  ah(async (_req, res) => {
+    res.json(await listBadTracks());
+  })
+);
+
+apiRouter.post(
+  '/admin/bad-tracks/:id/restore',
+  adminGuard,
+  ah(async (req, res) => {
+    const id = toInt(req.params.id);
+    if (id == null) return res.status(400).json({ error: 'track id required' });
+    res.json(await restoreBadTrack(id));
+  })
+);
+
+apiRouter.post(
+  '/admin/bad-tracks/:id/delete',
+  adminGuard,
+  ah(async (req, res) => {
+    const id = toInt(req.params.id);
+    if (id == null) return res.status(400).json({ error: 'track id required' });
+    const result = await deleteBadTrackFiles(id);
+    logger.info(`[tracks] Bad track ${id} files deleted${result.removed ? ' and removed from the library' : ''}`);
+    res.json(result);
   })
 );
 
@@ -4966,8 +5222,8 @@ apiRouter.post(
       slideshowIntervalSeconds,
       slideshowTransitionDurationSeconds,
     } = req.body ?? {};
-    if (mode !== undefined && mode !== 'default' && mode !== 'image' && mode !== 'slideshow') {
-      return res.status(400).json({ error: 'mode must be "default", "image", or "slideshow"' });
+    if (mode !== undefined && mode !== 'default' && mode !== 'image' && mode !== 'slideshow' && mode !== 'visualizer') {
+      return res.status(400).json({ error: 'mode must be "default", "image", "slideshow", or "visualizer"' });
     }
 
     if (mode === 'image' && !(await getStoredPlayerBackgroundImageInfo())) {
@@ -6103,6 +6359,7 @@ apiRouter.get(
     settings['station.mode'] = process.env.STATION_MODE === 'true';
     settings['station.folder_picker'] = hasStationControl();
     settings['images.upload_dir'] = settings['images.upload_dir'] || DEFAULT_IMAGE_UPLOADS_DIR;
+    settings['break_music.playlists_folder'] = effectiveBreakPlaylistsFolder(settings['break_music.playlists_folder']);
     // Shown in Admin › System as the address used when no override is set.
     settings['requests.url_automatic'] = getAutomaticRequestsUrl(req);
     res.json(settings);
@@ -6162,6 +6419,11 @@ apiRouter.put(
 
     if (key === 'admin.background_tasks_enabled') {
       await syncDurationProcessingTaskState({ runImmediately: value !== false });
+    }
+
+    // Turning on bad-track marking runs a pass now so existing unreadable tracks are marked.
+    if (key === 'admin.duration_mark_failed_bad' && value !== false) {
+      await syncDurationProcessingTaskState({ runImmediately: true });
     }
 
     if (key === 'admin.background_media_scan_enabled') {
@@ -6227,6 +6489,7 @@ apiRouter.post(
     const folderPath = String(req.body?.path ?? '').trim();
     if (!name || !folderPath) return res.status(400).json({ error: 'name and path required' });
     await query(`INSERT INTO break_music_folders(name, path) VALUES ($1, $2)`, [name, folderPath]);
+    await refreshStationFolderRoots();
     res.json({ ok: true });
   })
 );
@@ -6246,6 +6509,7 @@ apiRouter.delete(
       await query('ROLLBACK');
       throw err;
     }
+    await refreshStationFolderRoots();
 
     const resolved = await resolveBreakMusicPlaybackState(0);
     postQueueUpdate('break_music.updated');
@@ -6596,15 +6860,28 @@ apiRouter.post(
     if (!isPositiveTrackId(playlistId)) return res.status(400).json({ error: 'playlistId must be a positive safe integer' });
     const playlist = await query('SELECT id FROM break_music_playlists WHERE id = $1::bigint', [playlistId]);
     if (!playlist.rows.length) return res.status(404).json({ error: 'Playlist not found' });
-    const savedTracks = await query<{ track_id: number }>(
+    // Entries whose files moved (or that only survive in the exported M3U) relink first.
+    await relinkBreakPlaylists({ playlistsFolder: await getBreakPlaylistsFolder(), fileNameFor: sanitizePlaylistFilename });
+    const savedTracks = await query<{ track_id: number | null }>(
       `SELECT track_id FROM break_music_playlist_tracks
         WHERE playlist_id = $1
         ORDER BY position`,
       [playlistId]
     );
-    const trackIds = validateBreakTrackIds(savedTracks.rows.map(r => r.track_id));
-    const tracks = await getOrderedBreakTracks(trackIds);
-    if (tracks.length !== trackIds.length) return res.status(400).json({ error: 'Playlist contains tracks that no longer exist' });
+    const linkedIds = savedTracks.rows.map(r => r.track_id).filter((id): id is number => id != null);
+    const tracks = await getOrderedBreakTracks(linkedIds);
+    const trackIds = tracks.map(track => track.id);
+    const missing = savedTracks.rows.length - trackIds.length;
+    if (!trackIds.length) {
+      return res.status(400).json({
+        error: savedTracks.rows.length
+          ? 'None of this playlist\'s files are in the break music library. If they moved, add their folder under Break Music and rescan, then load the playlist again.'
+          : 'This playlist is empty.',
+      });
+    }
+    const warning = missing > 0
+      ? `${missing} track${missing === 1 ? ' was' : 's were'} not found in the break music library and ${missing === 1 ? 'was' : 'were'} skipped.`
+      : undefined;
     await setBreakMusicState({
       playlistTrackIds: trackIds,
       playlistIndex: 0,
@@ -6616,7 +6893,7 @@ apiRouter.post(
     });
     const resolved = await resolveBreakMusicPlaybackState(0);
     postQueueUpdate('break_music.updated');
-    res.json({ ok: true, playlistId, activePlaylistId: resolved.state.activePlaylistId, trackIds, tracks, playlistIndex: resolved.state.playlistIndex, currentTrack: resolved.track });
+    res.json({ ok: true, playlistId, activePlaylistId: resolved.state.activePlaylistId, trackIds, tracks, playlistIndex: resolved.state.playlistIndex, currentTrack: resolved.track, ...(warning ? { warning } : {}) });
   })
 );
 

@@ -3,10 +3,11 @@
 // database backup (uploaded images included), but with a random key kept in a key file in the
 // snapshots folder instead of a passphrase, so the schedule needs no one to type one.
 //
-// Folder: SNAPSHOTS_DIR, or "snapshots" under the server's working directory
-// (/app/snapshots in the Docker image; Station sets SNAPSHOTS_DIR to its user data folder).
+// Folder: the one chosen in Admin, else SNAPSHOTS_DIR, else "snapshots" under the server's working
+// directory (/app/snapshots in the Docker image; Station sets SNAPSHOTS_DIR to its user data folder).
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 import {
   BackupError, decryptBackupWithKey, encryptBackupWithKey, exportDatabase, restoreDatabase, withBackupLock,
@@ -24,9 +25,10 @@ export const SNAPSHOT_INTERVALS = {
 export type SnapshotInterval = keyof typeof SNAPSHOT_INTERVALS;
 export const SNAPSHOT_RETENTION_DAYS = [1, 3, 7, 14, 30, 90] as const;
 
-export type SnapshotSettings = { enabled: boolean; interval: SnapshotInterval; retentionDays: number };
+// directory: '' means the default folder (see getDefaultSnapshotDir).
+export type SnapshotSettings = { enabled: boolean; interval: SnapshotInterval; retentionDays: number; directory: string };
 const SETTINGS_KEY = 'backup.snapshots';
-const DEFAULT_SETTINGS: SnapshotSettings = { enabled: false, interval: 'daily', retentionDays: 7 };
+const DEFAULT_SETTINGS: SnapshotSettings = { enabled: false, interval: 'daily', retentionDays: 7, directory: '' };
 
 const KEY_FILE = '.snapshot-key';
 // snapshot-20261028-164301-123.kdbackup, or ...-before-restore.kdbackup for the safety copy.
@@ -52,8 +54,16 @@ function requireDeps(): SnapshotDeps {
   return deps;
 }
 
-export function getSnapshotDir(): string {
+// The folder chosen in Admin, kept in memory so the many synchronous readers below can use it.
+// Updated whenever the settings are read or saved.
+let chosenSnapshotDir = '';
+
+export function getDefaultSnapshotDir(): string {
   return path.resolve(process.env.SNAPSHOTS_DIR?.trim() || 'snapshots');
+}
+
+export function getSnapshotDir(): string {
+  return chosenSnapshotDir ? path.resolve(chosenSnapshotDir) : getDefaultSnapshotDir();
 }
 
 export function normalizeSnapshotSettings(value: unknown): SnapshotSettings {
@@ -64,11 +74,14 @@ export function normalizeSnapshotSettings(value: unknown): SnapshotSettings {
     retentionDays: (SNAPSHOT_RETENTION_DAYS as readonly number[]).includes(Number(input.retentionDays))
       ? Number(input.retentionDays)
       : DEFAULT_SETTINGS.retentionDays,
+    directory: typeof input.directory === 'string' && path.isAbsolute(input.directory.trim()) ? input.directory.trim() : '',
   };
 }
 
 export async function getSnapshotSettings(): Promise<SnapshotSettings> {
-  return normalizeSnapshotSettings(await getSetting(SETTINGS_KEY));
+  const settings = normalizeSnapshotSettings(await getSetting(SETTINGS_KEY));
+  chosenSnapshotDir = settings.directory;
+  return settings;
 }
 
 export async function saveSnapshotSettings(value: unknown): Promise<SnapshotSettings> {
@@ -77,8 +90,22 @@ export async function saveSnapshotSettings(value: unknown): Promise<SnapshotSett
   if (input.retentionDays !== undefined && !(SNAPSHOT_RETENTION_DAYS as readonly number[]).includes(Number(input.retentionDays))) {
     throw new BackupError('Unknown retention period.');
   }
+  if (input.directory !== undefined) {
+    const directory = typeof input.directory === 'string' ? input.directory.trim() : '';
+    if (directory && !path.isAbsolute(directory)) throw new BackupError('Choose a full folder path for snapshots.');
+    if (directory) {
+      // Fail now, not at 3am: the folder must exist (or be creatable) and be writable.
+      try {
+        await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+        await fs.access(directory, fsConstants.W_OK);
+      } catch {
+        throw new BackupError(`Snapshots can't be saved in ${directory}. Check that the folder exists and the server can write to it.`);
+      }
+    }
+  }
   const settings = normalizeSnapshotSettings({ ...(await getSnapshotSettings()), ...input });
   await setSetting(SETTINGS_KEY, settings);
+  chosenSnapshotDir = settings.directory;
   await syncSnapshotSchedule();
   return settings;
 }
@@ -206,7 +233,7 @@ export async function deleteSnapshot(name: string) {
 }
 
 export function getSnapshotStatus() {
-  return { directory: getSnapshotDir(), nextRunAt: nextRunAt?.toISOString() ?? null, lastRun };
+  return { directory: getSnapshotDir(), defaultDirectory: getDefaultSnapshotDir(), nextRunAt: nextRunAt?.toISOString() ?? null, lastRun };
 }
 
 async function runScheduledSnapshot() {

@@ -1,0 +1,81 @@
+.bad-tracks-table-wrap { overflow-x: auto; border: 1px solid var(--color-border, #444); border-radius: 10px; }
+.bad-tracks-table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+.bad-tracks-table th {
+  padding: 8px 10px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--color-text-secondary, #aaa);
+  background: var(--color-bg-secondary, #252532);
+  border-bottom: 1px solid var(--color-border, #444);
+}
+.bad-tracks-table td { padding: 6px 10px; border-bottom: 1px solid var(--color-border, #444); vertical-align: middle; }
+.bad-tracks-table tbody tr:last-child td { border-bottom: none; }
+.bad-tracks-table tbody tr { cursor: pointer; }
+.bad-tracks-table tbody tr:hover,
+.bad-tracks-table tbody tr:focus-visible { background: var(--color-accent-soft, rgba(99, 102, 241, 0.12)); outline: none; }
+.bad-tracks-table .col-song { width: 34%; }
+.bad-tracks-table .col-source { width: 14%; }
+.bad-tracks-table .col-marked { width: 13%; }
+.bad-tracks-table .col-actions { width: 112px; text-align: right; }
+.bad-tracks-table .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bad-tracks-table .song-title { font-weight: 500; }
+.bad-tracks-table .song-artist { color: var(--color-text-secondary, #aaa); }
+.bad-tracks-table .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.bad-tracks-table .muted { color: var(--color-text-secondary, #aaa); }
+.bad-tracks-table .tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--color-bg-secondary, #252532);
+  color: var(--color-text-secondary, #aaa);
+}
+.bad-tracks-table .row-actions { display: inline-flex; gap: 2px; }
+.admin-page .bad-tracks-table .row-actions .btn-icon {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-width: 1px;
+  border-radius: 8px;
+  text-decoration: none;
+}
+.bad-tracks-table .row-actions .btn-icon .material-symbols-rounded { font-size: 18px; }
+
+@media (max-width: 640px) {
+  .bad-tracks-table .col-source,
+  .bad-tracks-table .col-reason,
+  .bad-tracks-table .col-marked { display: none; }
+  .bad-tracks-table .col-song { width: auto; }
+}
+
+.profile-dialog.bad-track-dialog { width: min(560px, calc(100vw - 24px)); }
+.bad-track-details { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 0; font-size: 14px; }
+.bad-track-details dt { color: var(--color-text-secondary, #aaa); }
+.bad-track-details dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.bad-track-details code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--color-bg-secondary, #252532);
+  font-size: 12px;
+}
+.bad-track-details a { color: var(--color-accent, #6366f1); }
+.bad-track-reason { white-space: pre-wrap; }
+.bad-track-dialog-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.bad-track-dialog-footer button { display: inline-flex; align-items: center; gap: 6px; }
+.bad-track-dialog-footer .danger { background: var(--color-danger, #ef4444); color: white; }
+
+@media (max-width: 480px) {
+  .bad-track-details { grid-template-columns: 1fr; gap: 2px; }
+  .bad-track-details dd { margin-bottom: 8px; }
+}

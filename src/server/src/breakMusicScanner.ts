@@ -2,8 +2,9 @@ import path from 'path';
 import fs from 'fs/promises';
 import { query } from './db.js';
 import { logger } from './logger.js';
-import { extractAudioMetadata, isBreakMusicFile } from './scanner.js';
+import { extractAudioMetadata, isBreakMusicFile, isHiddenMediaName } from './scanner.js';
 import { parseBreakMusicFromFilename } from './parsing.js';
+import { relinkBreakPlaylists } from './breakMusicPlaylists.js';
 
 export class BreakMusicScanAlreadyInProgressError extends Error {
   constructor() {
@@ -23,6 +24,7 @@ async function walkFilesRecursive(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   const out: string[] = [];
   for (const entry of entries) {
+    if (isHiddenMediaName(entry.name, entry.isDirectory())) continue;
     const abs = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...await walkFilesRecursive(abs));
@@ -92,6 +94,13 @@ export async function runBreakMusicScan(folderId?: number | null): Promise<Break
       } else {
         await query(`DELETE FROM break_music_tracks WHERE folder_id = $1`, [folder.id]);
       }
+    }
+
+    // Saved playlist entries whose files moved into a scanned folder point at them again.
+    try {
+      await relinkBreakPlaylists();
+    } catch (error) {
+      logger.warn('[breakMusicScanner] Could not relink saved playlists:', error);
     }
 
     return { indexed, foldersScanned };

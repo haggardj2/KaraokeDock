@@ -108,9 +108,27 @@ function killTimedOutProcess(
   forceKillTimer.unref?.();
 }
 
+/**
+ * Entries that are never karaoke tracks: the 4 KB macOS AppleDouble sidecars (`._Song.mp4`)
+ * written next to every file copied from a Mac, .DS_Store, and hidden folders such as .Trashes
+ * or .AppleDouble. Other files starting with a dot are kept: "...Baby One More Time.mp4" is a song.
+ */
+export function isHiddenMediaName(name: string, isDirectory = false): boolean {
+  if (isDirectory) return name.startsWith('.');
+  return name.startsWith('._') || name === '.DS_Store';
+}
+
+/** A ZIP entry that is a macOS sidecar or sits in `__MACOSX/` or another hidden folder. */
+function isIgnoredZipEntry(entryName: string): boolean {
+  const parts = entryName.split('/');
+  const file = parts.pop() ?? '';
+  return isHiddenMediaName(file) || parts.some((dir) => dir === '__MACOSX' || isHiddenMediaName(dir, true));
+}
+
 async function* walkFiles(dir: string): AsyncGenerator<string> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   for (const e of entries) {
+    if (isHiddenMediaName(e.name, e.isDirectory())) continue;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) {
       yield* walkFiles(p);
@@ -669,8 +687,10 @@ async function getZipContents(zipPath: string): Promise<{ cdg: string | null; mp
       
       zipFile.on('entry', (entry: any) => {
         const name = entry.fileName as string;
-        if (CDG_RE.test(name)) cdgFile = name;
-        if (MP3_RE.test(name)) mp3File = name;
+        if (!isIgnoredZipEntry(name)) {
+          if (CDG_RE.test(name)) cdgFile = name;
+          if (MP3_RE.test(name)) mp3File = name;
+        }
         zipFile.readEntry();
       });
 
@@ -867,56 +887,131 @@ export async function scanPath(
   return summary;
 }
 
+export const DURATION_FAILED_BAD_REASON = 'Duration scan failed: the media file could not be read';
+const YOUTUBE_GONE_BAD_REASON_PREFIX = 'Duration scan: YouTube video is no longer available';
+
+// Online tracks whose lookup failed for a reason that may pass (network, bot check, timeout) or
+// that cannot be looked up at all wait this long before the next try, so YouTube is not asked
+// about the same video every minute. Kept in memory: a restart simply retries sooner.
+const ONLINE_DURATION_RETRY_MS = 60 * 60_000;
+const onlineDurationRetryAt = new Map<number, number>();
+
+type DurationOutcome = 'updated' | 'marked' | 'failed';
+
 /**
  * Background task to process tracks with missing duration_ms
- * Processes a batch of tracks at a time to avoid overwhelming the system
+ * Processes a batch of tracks at a time to avoid overwhelming the system.
+ * Local tracks are probed with ffprobe; YouTube tracks are asked of yt-dlp, one at a time.
+ * With `markFailedBad`, a local track whose media cannot be read, or a YouTube track whose video
+ * YouTube reports as removed, private or unavailable, is marked bad (hidden from search and
+ * requests) once; an admin can restore it from Admin → Bad Tracks.
  */
 export async function processMissingDurations(
-  batchSize: number = DEFAULT_MISSING_DURATION_BATCH_SIZE
-): Promise<number> {
+  options: { batchSize?: number; markFailedBad?: boolean } = {}
+): Promise<{ updated: number; markedBad: number }> {
+  const { batchSize = DEFAULT_MISSING_DURATION_BATCH_SIZE, markFailedBad = false } = options;
   const { query } = await import('./db');
-  
-  // Get tracks without duration
-  const result = await query(
-    `SELECT id, kind, file_mp4, file_mp3, file_cdg, title
+
+  const now = Date.now();
+  for (const [id, retryAt] of onlineDurationRetryAt) {
+    if (retryAt <= now) onlineDurationRetryAt.delete(id);
+  }
+
+  // Get tracks without duration. Bad tracks are skipped: they are hidden until an admin acts.
+  const result = await query<{
+    id: number; kind: string; file_mp4: string | null; file_mp3: string | null; file_cdg: string | null;
+    title: string | null; source: string | null; external_url: string | null; duration_failed_at: Date | null;
+  }>(
+    `SELECT id, kind, file_mp4, file_mp3, file_cdg, title, source, external_url, duration_failed_at
      FROM tracks
-     WHERE duration_ms IS NULL
+     WHERE duration_ms IS NULL AND bad_marked_at IS NULL AND files_deleted_at IS NULL
+       AND NOT (id = ANY($2::int[]))
      ORDER BY id
      LIMIT $1`,
-    [batchSize]
+    [batchSize, [...onlineDurationRetryAt.keys()]]
   );
   
   if (result.rows.length === 0) {
-    return 0;
+    return { updated: 0, markedBad: 0 };
   }
   
   logger.warn(
     `Processing ${result.rows.length} tracks with missing duration ` +
-    `(batch=${batchSize}, concurrency=${MEDIA_PROBE_CONCURRENCY})...`
+    `(batch=${batchSize}, concurrency=${MEDIA_PROBE_CONCURRENCY}, markFailedBad=${markFailedBad})...`
   );
 
-  const settled = await Promise.allSettled(
-    result.rows.map(async (track) => {
-      try {
-        const extractedDuration = await extractTrackDuration(track);
+  type Row = (typeof result.rows)[number];
+  const isLocal = (track: Row) => !track.external_url && (track.source == null || track.source === 'local');
 
-        if (extractedDuration === null) {
-          console.warn(`Failed to extract duration for track ${track.id} (${track.title})`);
-          return false;
-        }
+  const saveDuration = async (track: Row, durationMs: number): Promise<DurationOutcome> => {
+    await query('UPDATE tracks SET duration_ms = $1, duration_failed_at = NULL WHERE id = $2', [durationMs, track.id]);
+    logger.warn(`Updated duration for track ${track.id} (${track.title}): ${Math.round(durationMs / 1000)}s`);
+    return 'updated';
+  };
 
-        await query('UPDATE tracks SET duration_ms = $1 WHERE id = $2', [extractedDuration, track.id]);
-        logger.warn(`Updated duration for track ${track.id} (${track.title}): ${Math.round(extractedDuration / 1000)}s`);
-        return true;
-      } catch (err) {
-        console.error(`Error processing track ${track.id}:`, err);
-        return false;
+  // A track restored after an earlier mark keeps its duration_failed_at and is not re-marked.
+  const markBad = async (track: Row, reason: string): Promise<boolean> => {
+    if (!markFailedBad || track.duration_failed_at) return false;
+    const marked = await query(
+      `UPDATE tracks SET bad_marked_at = NOW(), bad_reason = $2, bad_marked_by = 'Duration scan',
+                         duration_failed_at = NOW()
+        WHERE id = $1 AND bad_marked_at IS NULL`,
+      [track.id, reason.slice(0, 300)]
+    );
+    return Boolean(marked.rowCount);
+  };
+
+  const processLocal = async (track: Row): Promise<DurationOutcome> => {
+    const extractedDuration = await extractTrackDuration(track);
+    if (extractedDuration !== null) return saveDuration(track, extractedDuration);
+    if (await markBad(track, DURATION_FAILED_BAD_REASON)) {
+      logger.warn(`Failed to extract duration for track ${track.id} (${track.title}); marked as bad track`);
+      return 'marked';
+    }
+    console.warn(`Failed to extract duration for track ${track.id} (${track.title})`);
+    return 'failed';
+  };
+
+  const processOnline = async (track: Row): Promise<DurationOutcome> => {
+    const { extractYouTubeVideoId } = await import('./youtubeId.js');
+    if (!track.external_url || !extractYouTubeVideoId(track.external_url)) {
+      onlineDurationRetryAt.set(track.id, Date.now() + ONLINE_DURATION_RETRY_MS);
+      logger.info(`Track ${track.id} (${track.title}) has no YouTube video to read a duration from; skipping`);
+      return 'failed';
+    }
+    const { probeYouTubeVideo } = await import('./ytdlp.js');
+    const probe = await probeYouTubeVideo(track.external_url);
+    if (probe.status === 'ok') return saveDuration(track, probe.durationMs);
+    if (probe.status === 'unavailable') {
+      if (await markBad(track, `${YOUTUBE_GONE_BAD_REASON_PREFIX} (${probe.message.replace(/^ERROR:\s*/, '')})`)) {
+        logger.warn(`YouTube video for track ${track.id} (${track.title}) is unavailable; marked as bad track`);
+        return 'marked';
       }
-    })
-  );
+    }
+    onlineDurationRetryAt.set(track.id, Date.now() + ONLINE_DURATION_RETRY_MS);
+    console.warn(`Failed to get YouTube duration for track ${track.id} (${track.title}): ${probe.message}; retrying in 1 hour`);
+    return 'failed';
+  };
 
-  return settled.reduce((processed, item) => {
-    if (item.status === 'fulfilled' && item.value) return processed + 1;
-    return processed;
-  }, 0);
+  const guard = (work: (track: Row) => Promise<DurationOutcome>) => async (track: Row): Promise<DurationOutcome> => {
+    try {
+      return await work(track);
+    } catch (err) {
+      console.error(`Error processing track ${track.id}:`, err);
+      return 'failed';
+    }
+  };
+
+  const local = result.rows.filter(isLocal);
+  const online = result.rows.filter((track) => !isLocal(track));
+  const outcomes = await Promise.all(local.map(guard(processLocal)));
+  // One yt-dlp lookup at a time keeps the task from looking like a scraper to YouTube.
+  for (const track of online) outcomes.push(await guard(processOnline)(track));
+
+  const counts = { updated: 0, markedBad: 0 };
+  for (const outcome of outcomes) {
+    if (outcome === 'updated') counts.updated += 1;
+    if (outcome === 'marked') counts.markedBad += 1;
+  }
+  return counts;
 }

@@ -357,7 +357,7 @@ export function useBreakMusic({ headers, setBanner }: {
     try {
       await breakSyncChainRef.current
       breakStateRequestRef.current++
-      const result: { tracks: BreakTrack[]; trackIds: number[]; currentTrack: BreakTrack | null; playlistIndex: number } =
+      const result: { tracks: BreakTrack[]; trackIds: number[]; currentTrack: BreakTrack | null; playlistIndex: number; warning?: string } =
         await api('/api/break-music/playlists/load', {
           method: 'POST', headers, body: JSON.stringify({ playlistId }),
         })
@@ -372,7 +372,7 @@ export function useBreakMusic({ headers, setBanner }: {
       setActiveBreakPlaylistId(playlistId)
       const name = breakPlaylists.find(playlist => playlist.id === playlistId)?.name || ''
       setBreakPlaylistName(name)
-      setBreakManagerNotice(`Loaded "${name}" for playback.`)
+      setBreakManagerNotice(`Loaded "${name}" for playback.${result.warning ? ` ${result.warning}` : ''}`)
       await loadBreakMusicState()
     } catch (error) {
       console.error('Could not load break music playlist:', error)

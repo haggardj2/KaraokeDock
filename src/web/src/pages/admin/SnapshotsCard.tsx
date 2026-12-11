@@ -3,11 +3,12 @@ import { API_BASE } from "../../api";
 import MaterialIcon from "../../components/MaterialIcon";
 
 type SnapshotInterval = "hourly" | "6h" | "12h" | "daily" | "weekly";
-type SnapshotSettings = { enabled: boolean; interval: SnapshotInterval; retentionDays: number };
+type SnapshotSettings = { enabled: boolean; interval: SnapshotInterval; retentionDays: number; directory: string };
 type Snapshot = { name: string; createdAt: string; size: number; beforeRestore: boolean };
 type SnapshotState = {
   settings: SnapshotSettings;
   directory: string;
+  defaultDirectory: string;
   nextRunAt: string | null;
   lastRun: { at: string; ok: boolean; name?: string; error?: string } | null;
   snapshots: Snapshot[];
@@ -33,10 +34,12 @@ const formatDate = (value: string) => new Date(value).toLocaleString();
 
 // Admin › Backup & Restore › Automatic snapshots: schedule, retention, and the list of snapshots
 // saved on the server, each restorable in one step.
-export default function SnapshotsCard({ sessionToken, onDatabaseRestored }: {
+export default function SnapshotsCard({ sessionToken, pickFolder, onDatabaseRestored }: {
   sessionToken: string;
+  pickFolder?: (title: string, currentPath: string) => Promise<string | null | undefined>;
   onDatabaseRestored: () => void;
 }) {
+  const [folderDraft, setFolderDraft] = useState<string | null>(null);
   const [state, setState] = useState<SnapshotState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -81,8 +84,20 @@ export default function SnapshotsCard({ sessionToken, onDatabaseRestored }: {
   const saveSettings = (change: Partial<SnapshotSettings>) => run("settings", async () => {
     const result = await request("/settings", { method: "PUT", body: JSON.stringify(change) });
     setState((current) => current && { ...current, ...result });
-    setStatus(result.settings.enabled ? "Snapshot schedule saved." : "Automatic snapshots turned off.");
+    setStatus(change.directory !== undefined
+      ? `Snapshots will be saved in ${result.directory}.`
+      : result.settings.enabled ? "Snapshot schedule saved." : "Automatic snapshots turned off.");
+    if (change.directory !== undefined) {
+      setFolderDraft(null);
+      await load();
+    }
   });
+
+  const browseFolder = async () => {
+    const current = folderDraft ?? (state?.settings.directory || state?.directory || "");
+    const picked = await pickFolder?.("Choose the snapshots folder", current);
+    if (picked) setFolderDraft(picked);
+  };
 
   const takeNow = () => run("take", async () => {
     const result = await request("", { method: "POST" });
@@ -165,6 +180,33 @@ export default function SnapshotsCard({ sessionToken, onDatabaseRestored }: {
               {state.lastRun && !state.lastRun.ok && (
                 <div className="error-msg" role="alert">Last automatic snapshot failed ({formatDate(state.lastRun.at)}): {state.lastRun.error}</div>
               )}
+              <div className="form-group">
+                <label className="form-label" htmlFor="snapshot-folder">Snapshots folder</label>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <input id="snapshot-folder" className="form-input" style={{ flex: "1 1 260px" }}
+                    placeholder={`Default: ${state.defaultDirectory}`}
+                    value={folderDraft ?? settings!.directory} disabled={disabled}
+                    onChange={(e) => setFolderDraft(e.target.value)} />
+                  {pickFolder && (
+                    <button className="btn ghost" type="button" disabled={disabled} onClick={() => void browseFolder()}>
+                      <MaterialIcon name="folder_open" />Browse…
+                    </button>
+                  )}
+                  <button className="btn" type="button" disabled={disabled || folderDraft === null || folderDraft.trim() === settings!.directory}
+                    onClick={() => void saveSettings({ directory: (folderDraft ?? "").trim() })}>
+                    Save folder
+                  </button>
+                  {settings!.directory && (
+                    <button className="btn ghost" type="button" disabled={disabled}
+                      onClick={() => void saveSettings({ directory: "" })}>
+                      Use default
+                    </button>
+                  )}
+                </div>
+                <p className="backup-help">
+                  Leave empty to use the default folder. A full path on the server; snapshots already in the old folder stay there.
+                </p>
+              </div>
               <p className="backup-help">
                 Folder: <code>{state.directory}</code>
                 {state.directory === "/app/snapshots" && (

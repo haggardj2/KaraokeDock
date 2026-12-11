@@ -10,7 +10,7 @@ import {
   effectiveRotationType, normalizeRotationConfig, RotationValidationError,
   type Rotation, type RotationConfig, type RotationSinger, type RotationTurn,
   type ManualOverride, type Singer, type SongRequest, type SingerSnapshot,
-  type PolicyResult, type RotationState,
+  type PolicyResult, type RotationState, type RotationType,
 } from './types.js';
 
 const transactions = new AsyncLocalStorage<PoolClient>();
@@ -445,6 +445,8 @@ export async function moveSinger(rotationId: bigint, singerId: bigint, newPositi
   });
 }
 
+const HOST_REORDER_OVERRIDE_TYPES = new Set<RotationType>(['strict_round_robin', 'least_recently_sung', 'signup_order']);
+
 export async function reorderSingers(rotationId: bigint, orderedSingerIds: bigint[]): Promise<void> {
   if (!orderedSingerIds.length) return;
   await atomic(async () => {
@@ -459,7 +461,10 @@ export async function reorderSingers(rotationId: bigint, orderedSingerIds: bigin
     for (const [index, id] of ids.entries()) await query(
       'UPDATE rotation_singers SET position = $1 WHERE rotation_id = $2 AND singer_id = $3', [existing[index].position, rotationId, id]);
     await cancelScheduled(rotationId);
-    if (rotation.config.type === 'hybrid') {
+    // A host drag is a one-shot override for each moved singer's next turn. Without it, round-based
+    // policies would put a singer who already had a turn (or a failed one) straight back behind
+    // everyone else. Manual and song-queue-only orders follow the dragged positions directly.
+    if (rotation.config.type === 'hybrid' || HOST_REORDER_OVERRIDE_TYPES.has(rotation.config.type)) {
       await query(
         `UPDATE manual_overrides SET status = 'cancelled'
           WHERE rotation_id = $1 AND status = 'pending' AND song_request_id IS NULL

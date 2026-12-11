@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import { getSetting } from './db';
 import { logger } from './logger.js';
+import { isHiddenMediaName } from './scanner.js';
 
 // Video format preference: best quality MP4 with audio, max 1080p
 // Format selection priority:
@@ -18,12 +19,55 @@ const DEFAULT_DOWNLOAD_LOCATION = process.env.YTDLP_DOWNLOAD_LOCATION || '/media
 // Characters that are invalid in filenames across operating systems
 const INVALID_FILENAME_CHARS = /[<>:"/\\|?*]/g;
 
-// Title parsing patterns
-// Format: "DISCID - Artist - Title" (e.g., "SC123 - Taylor Swift - Shake It Off")
-const TITLE_PATTERN_WITH_DISCID = /^([A-Z0-9]+)\s*-\s*(.+?)\s*-\s*(.+)$/i;
+// Title parsing patterns. The dash must have spaces around it, so "Jay-Z" or "AC/DC - Back In
+// Black" don't split inside a name.
+// Format: "DISCID - Artist - Title" (e.g., "SC8123-05 - Taylor Swift - Shake It Off")
+const TITLE_PATTERN_WITH_DISCID = /^([A-Z]{1,6}\d{1,6}(?:-\d{1,4})?)\s+-\s+(.+?)\s+-\s+(.+)$/i;
 
 // Format: "Artist - Title" (e.g., "Taylor Swift - Shake It Off")
-const TITLE_PATTERN_SIMPLE = /^(.+?)\s*-\s*(.+)$/;
+const TITLE_PATTERN_SIMPLE = /^(.+?)\s+[-–—]\s+(.+)$/;
+
+// Karaoke channels, by how their YouTube channel names usually read, and the name used as the
+// Disc ID in downloaded filenames ("Sing King - Adele - Hello.mp4").
+const KARAOKE_BRANDS: Array<[RegExp, string]> = [
+  [/sing\s*king/i, 'SingKing'],
+  [/karafun/i, 'KaraFun'],
+  [/karaoke\s*version/i, 'Karaoke Version'],
+  [/^\s*cc\s*karaoke|cckaraoke/i, 'CC Karaoke'],
+  [/punk\s*media/i, 'Punk Media Karaoke'],
+  [/zoom\s*karaoke/i, 'Zoom Karaoke'],
+  [/sunfly/i, 'Sunfly'],
+  [/sound\s*choice/i, 'Sound Choice'],
+  [/stingray/i, 'Stingray Karaoke'],
+  [/global\s*karaoke/i, 'Global Karaoke'],
+  [/party\s*tyme/i, 'Party Tyme'],
+  [/musisi/i, 'Musisi Karaoke'],
+  [/atomic\s*karaoke/i, 'Atomic Karaoke'],
+];
+
+/**
+ * The Disc ID used for a download: a known karaoke brand under its usual name, otherwise the
+ * channel or creator name as given. " - " is the filename separator, so it can't appear inside.
+ */
+export function karaokeBrandName(value: string | null | undefined): string | null {
+  const raw = String(value ?? '').replace(/\s+-\s+Topic$/i, '').replace(/\s+/g, ' ').trim();
+  if (!raw) return null;
+  for (const [pattern, name] of KARAOKE_BRANDS) {
+    if (pattern.test(raw)) return name;
+  }
+  return raw.replace(/\s+[-–—]\s+/g, ' ').replace(INVALID_FILENAME_CHARS, '').trim() || null;
+}
+
+// Karaoke markers channels add to video titles: "(Karaoke Version)", "[Instrumental]",
+// "| Sing King Karaoke", "- Karaoke With Lyrics".
+export function cleanKaraokeVideoTitle(title: string): string {
+  return title
+    .replace(/\s*[([][^)\]]*\b(karaoke|instrumental|lyrics?|backing track|sing[- ]?along|no vocals?|in the style of)\b[^)\]]*[)\]]/gi, '')
+    .replace(/\s*\|.*$/, '')
+    .replace(/\s+[-–—]\s+(karaoke|instrumental)\b.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export class DownloadScanAlreadyInProgressError extends Error {
   constructor() {
@@ -152,13 +196,60 @@ export async function getVideoInfo(url: string): Promise<any> {
   });
 }
 
+export type YouTubeProbeResult =
+  | { status: 'ok'; durationMs: number }
+  | { status: 'unavailable'; message: string }
+  | { status: 'error'; message: string };
+
+// yt-dlp messages that mean the video itself is gone or blocked, not that the lookup failed.
+const YOUTUBE_GONE_RE =
+  /video unavailable|has been removed|no longer available|this video is private|private video|account associated with this video has been terminated|copyright claim|video has been blocked/i;
+const YOUTUBE_PROBE_TIMEOUT_MS = 60_000;
+
+/**
+ * Asks yt-dlp for a YouTube video's duration. `unavailable` is returned only when YouTube says
+ * the video is gone; bot checks, network errors and timeouts are `error` and should be retried.
+ */
+export async function probeYouTubeVideo(url: string): Promise<YouTubeProbeResult> {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (result: YouTubeProbeResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const proc = spawn('yt-dlp', ['--skip-download', '--no-playlist', '--no-warnings', '--print', '%(duration)s', url]);
+    const timer = setTimeout(() => {
+      proc.kill('SIGKILL');
+      finish({ status: 'error', message: `yt-dlp timed out after ${YOUTUBE_PROBE_TIMEOUT_MS}ms` });
+    }, YOUTUBE_PROBE_TIMEOUT_MS);
+    timer.unref?.();
+    proc.stdout.on('data', (data) => { stdout += data.toString(); });
+    proc.stderr.on('data', (data) => { stderr += data.toString(); });
+    proc.on('error', (err) => finish({ status: 'error', message: err.message }));
+    proc.on('close', (code) => {
+      const seconds = Number(stdout.trim().split('\n').pop());
+      if (code === 0 && Number.isFinite(seconds) && seconds > 0) {
+        finish({ status: 'ok', durationMs: Math.round(seconds * 1000) });
+        return;
+      }
+      const message = stderr.trim().split('\n').filter(Boolean).pop() || `yt-dlp exited with code ${code}`;
+      finish({ status: YOUTUBE_GONE_RE.test(stderr) ? 'unavailable' : 'error', message });
+    });
+  });
+}
+
 /**
  * Parse video title into disc_id, artist, and title
  * Expected formats:
  * - "discID - Artist - Title"
  * - "Artist - Title"
  */
-function parseVideoTitle(title: string): { disc_id: string | null; artist: string; title: string } {
+export function parseVideoTitle(rawTitle: string): { disc_id: string | null; artist: string; title: string } {
+  const title = cleanKaraokeVideoTitle(rawTitle) || rawTitle.trim();
   // Try format: "discID - Artist - Title"
   const match1 = title.match(TITLE_PATTERN_WITH_DISCID);
   if (match1) {
@@ -216,18 +307,20 @@ export async function downloadVideo(
     
     // Parse the title or use provided metadata
     let parsed: { disc_id: string | null; artist: string; title: string };
+    // The channel that published the video names the brand when nothing else does.
+    const channelBrand = karaokeBrandName(info.channel || info.uploader || info.creator);
     if (options.title && options.artist) {
       // Use provided metadata (e.g., from Karaoke Nerds or manual URL entry)
-      // Priority: discId > brand > null
-      // When downloading from Karaoke Nerds, brand should be used as disc_id
+      // Priority: discId > brand > channel
       parsed = {
-        disc_id: options.discId || options.brand || null,
+        disc_id: options.discId?.trim() || karaokeBrandName(options.brand) || channelBrand,
         artist: options.artist,
         title: options.title
       };
     } else {
       // Parse from video title
       parsed = parseVideoTitle(videoTitle);
+      parsed.disc_id ||= channelBrand;
     }
     
     // Build filename: "discid - artist - title.mp4" or "artist - title.mp4"
@@ -412,7 +505,7 @@ export async function scanDownloadLocation(): Promise<{
       let removedCount = 0;
       
       const files = await fs.readdir(downloadLocation);
-      const mp4Files = files.filter(f => f.toLowerCase().endsWith('.mp4'));
+      const mp4Files = files.filter(f => !isHiddenMediaName(f) && f.toLowerCase().endsWith('.mp4'));
       
       logger.verbose(`[ytdlp] Scanning ${downloadLocation}: found ${mp4Files.length} MP4 files`);
       

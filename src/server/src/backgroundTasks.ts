@@ -48,6 +48,8 @@ interface TaskRunResult {
   summary: string;
 }
 
+export const DURATION_MARK_FAILED_BAD_KEY = 'admin.duration_mark_failed_bad';
+
 const DEFAULT_BACKGROUND_DURATION_INTERVAL_MS = 60_000;
 const DEFAULT_BACKGROUND_MEDIA_SCAN_INTERVAL_MS = 15 * 60_000;
 const DEFAULT_BACKGROUND_DOWNLOAD_SCAN_INTERVAL_MS = 5 * 60_000;
@@ -373,22 +375,27 @@ const durationProcessingTask = createScheduledTask({
   intervalMs: BACKGROUND_DURATION_INTERVAL_MS,
   run: async () => {
     logger.info('Starting Duration processing pass.');
-    let totalProcessed = 0;
+    const markFailedBad = parseBooleanSetting(await getSetting(DURATION_MARK_FAILED_BAD_KEY), false);
+    let totalUpdated = 0;
+    let totalMarked = 0;
     let passes = 0;
 
     while (true) {
       passes += 1;
-      const processed = await processMissingDurations();
-      totalProcessed += processed;
+      const { updated, markedBad } = await processMissingDurations({ markFailedBad });
+      totalUpdated += updated;
+      totalMarked += markedBad;
 
-      if (processed === 0) {
-        if (totalProcessed === 0) {
+      // Marked tracks leave the queue, so a batch that only marked tracks may have more behind it.
+      if (updated === 0 && markedBad === 0) {
+        if (totalUpdated === 0 && totalMarked === 0) {
           return { started: true, summary: 'No tracks were missing duration metadata.' };
         }
 
+        const marked = totalMarked ? `; marked ${totalMarked} unreadable track${totalMarked === 1 ? '' : 's'} as bad` : '';
         return {
           started: true,
-          summary: `Updated ${totalProcessed} tracks across ${passes} batch${passes === 1 ? '' : 'es'}.`,
+          summary: `Updated ${totalUpdated} tracks across ${passes} batch${passes === 1 ? '' : 'es'}${marked}.`,
         };
       }
     }

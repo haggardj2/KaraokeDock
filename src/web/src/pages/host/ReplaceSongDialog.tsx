@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { api } from '../../api'
 import { useAuth } from '../../auth-context'
 import MaterialIcon from '../../components/MaterialIcon'
+import KarafunLogo from '../../components/KarafunLogo'
+import { searchKarafun, type KarafunTrack } from '../requests/karafunSearch'
 import { KARAOKE_NERDS_SEARCH_DELAY_MS, LOCAL_SEARCH_DELAY_MS, fetchVideoTitle, renderSearchResultText } from './songSearch'
 
 export type ReplaceSongTarget = { queueId: number; title: string | null; artist: string | null }
 
-// Swap a queued (or playing) song for a local track, a Karaoke Nerds result or a video URL.
+// Swap a queued (or playing) song for a local track, a Karaoke Nerds or KaraFun result, or a video URL.
 export default function ReplaceSongDialog({
   song,
   headers,
@@ -14,6 +16,7 @@ export default function ReplaceSongDialog({
   setBusy,
   localLibraryEnabled,
   externalLibraryEnabled,
+  karafunEnabled,
   allowDownloads,
   downloadingTrack,
   downloadVideo,
@@ -27,6 +30,7 @@ export default function ReplaceSongDialog({
   setBusy: Dispatch<SetStateAction<boolean>>
   localLibraryEnabled: boolean
   externalLibraryEnabled: boolean
+  karafunEnabled: boolean
   allowDownloads: boolean
   downloadingTrack: string | null
   downloadVideo: (url: string, title: string, artist: string, brand?: string, discId?: string) => void | Promise<void>
@@ -39,7 +43,7 @@ export default function ReplaceSongDialog({
   // The search starts from the current song's title so similar versions show up straight away.
   const [searchQuery, setSearchQuery] = useState(song.title || '')
   const [searchResults, setSearchResults] = useState<any[]>([])
-  const [replaceSearchMode, setReplaceSearchMode] = useState<'local' | 'karaoke-nerds' | 'url'>('local')
+  const [replaceSearchMode, setReplaceSearchMode] = useState<'local' | 'karaoke-nerds' | 'karafun' | 'url'>('local')
   const [replaceUrl, setReplaceUrl] = useState('')
   const [replaceTitle, setReplaceTitle] = useState(song.title || '')
   const [replaceArtist, setReplaceArtist] = useState(song.artist || '')
@@ -88,6 +92,8 @@ export default function ReplaceSongDialog({
       if (replaceSearchMode === 'local') {
         const results = await api(`/api/search?q=${encodeURIComponent(query)}`)
         setSearchResults(results || [])
+      } else if (replaceSearchMode === 'karafun') {
+        setSearchResults(await searchKarafun(query))
       } else {
         const results = await api(`/api/karaoke-nerds/search?q=${encodeURIComponent(query)}`)
         setSearchResults(results || [])
@@ -134,6 +140,25 @@ export default function ReplaceSongDialog({
             brand: track.brand || null,
           },
         })
+      })
+
+      if (result.wasPlaying) setCurrentTime(0)
+      closeReplaceModal()
+    } finally {
+      setBusy(false)
+      await refreshQueueViews()
+    }
+  }
+
+  async function replaceSongWithKarafun(queueId: number, track: KarafunTrack) {
+    if (!auth.sessionToken || !auth.canHost) return
+
+    setBusy(true)
+    try {
+      const result = await api('/api/queue/replace', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: queueId, karafunSongId: track.songId })
       })
 
       if (result.wasPlaying) setCurrentTime(0)
@@ -228,6 +253,22 @@ export default function ReplaceSongDialog({
               style={{ width: "20px", height: "20px", marginRight: "6px" }}
             />
             Karaoke Nerds
+          </button>
+        )}
+
+        {karafunEnabled && (
+          <button
+            className={`mode-button ${replaceSearchMode === 'karafun' ? 'active karaoke-nerds' : ''}`}
+            onClick={() => setReplaceSearchMode('karafun')}
+          >
+            <KarafunLogo
+              variant="mark"
+              height={18}
+              className="mode-icon"
+              color={replaceSearchMode === 'karafun' ? 'currentColor' : undefined}
+              style={{ marginRight: 6 }}
+            />
+            KaraFun
           </button>
         )}
 
@@ -339,7 +380,7 @@ export default function ReplaceSongDialog({
         <>
           <input
             className="search-input"
-            placeholder={replaceSearchMode === 'local' ? "Search local library..." : "Search Karaoke Nerds..."}
+            placeholder={replaceSearchMode === 'local' ? "Search local library..." : replaceSearchMode === 'karafun' ? "Search KaraFun..." : "Search Karaoke Nerds..."}
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             autoFocus
@@ -369,7 +410,7 @@ export default function ReplaceSongDialog({
                   <>
                     <MaterialIcon name="search" style={{ fontSize: 24, marginBottom: 12, opacity: 0.5 }} />
                     <div style={{ fontSize: '14px' }}>
-                      {replaceSearchMode === 'local' ? 'No local results found' : 'No Karaoke Nerds results found'}
+                      {replaceSearchMode === 'local' ? 'No local results found' : replaceSearchMode === 'karafun' ? 'No KaraFun results found' : 'No Karaoke Nerds results found'}
                     </div>
                     <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.7 }}>
                       Try a different search term
@@ -379,7 +420,7 @@ export default function ReplaceSongDialog({
                   <>
                     <MaterialIcon name="music_note" style={{ fontSize: 32, marginBottom: 12, opacity: 0.3 }} />
                 <div style={{ fontSize: '14px' }}>
-                  Start typing to search {replaceSearchMode === 'local' ? 'local library' : 'Karaoke Nerds'}
+                  Start typing to search {replaceSearchMode === 'local' ? 'local library' : replaceSearchMode === 'karafun' ? 'KaraFun' : 'Karaoke Nerds'}
                 </div>
               </>
             )}
@@ -400,6 +441,29 @@ export default function ReplaceSongDialog({
                     onClick={(e) => {
                       e.stopPropagation();
                       replaceSong(replacingId, track.id);
+                    }}
+                    disabled={busy}
+                    aria-label={`Replace with ${track.title || 'this song'}`}
+                    title="Replace with this song"
+                  >
+                    <MaterialIcon name="swap_horiz" />
+                  </button>
+                </div>
+              ))
+            ) : replaceSearchMode === 'karafun' ? (
+              // KaraFun results stream on the Player; they cannot be downloaded to the library.
+              (searchResults as KarafunTrack[]).map((track) => (
+                <div
+                  key={track.songId}
+                  className="search-result"
+                  onClick={() => replaceSongWithKarafun(replacingId, track)}
+                >
+                  {renderSearchResultText(track, { text: 'KaraFun', brand: true })}
+                  <button
+                    className="control-btn primary search-result-action"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      replaceSongWithKarafun(replacingId, track);
                     }}
                     disabled={busy}
                     aria-label={`Replace with ${track.title || 'this song'}`}
