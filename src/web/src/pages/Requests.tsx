@@ -30,6 +30,7 @@ import LyricsDialog from "./requests/LyricsDialog";
 import SongResultCard from "./requests/SongResultCard";
 import { useMyQueue } from "./requests/useMyQueue";
 import MyQueueSheet from "./requests/MyQueueSheet";
+import SongWishes from "./requests/SongWishes";
 import { useSongSearch } from "./requests/useSongSearch";
 import { useSongActions } from "./requests/useSongActions";
 import {
@@ -741,6 +742,15 @@ export default function Requests() {
         )}
 
         <MyQueueSheet myQueue={myQueueState} nameConfirmed={nameConfirmed} />
+
+        {nameConfirmed && (
+          <SongWishes
+            searchText={q}
+            requestedBy={requestedBy.trim()}
+            singerUuid={requestSingerUuid}
+            headers={requesterJsonHeaders}
+          />
+        )}
 
         {/* Search Card — only shown after name is confirmed */}
         {nameConfirmed && (

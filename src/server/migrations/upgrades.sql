@@ -355,3 +355,34 @@ CREATE TABLE IF NOT EXISTS karafun_catalog (
 -- profile ids (018) got the column without it.
 
 ALTER TABLE singers ALTER COLUMN public_uuid SET DEFAULT gen_random_uuid()::text;
+
+
+-- ----------------------------------------------------------------------------
+-- song_wishes
+-- ----------------------------------------------------------------------------
+
+-- Songs singers asked for that still have to be found by Lidarr and prepared by Nightingale
+-- (src/wishes/).
+CREATE TABLE IF NOT EXISTS song_wishes (
+  id SERIAL PRIMARY KEY,
+  artist TEXT NOT NULL,
+  title TEXT NOT NULL,
+  song_key TEXT NOT NULL,
+  requested_by TEXT,
+  singer_id BIGINT REFERENCES singers(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  detail TEXT,
+  candidates JSONB NOT NULL DEFAULT '[]',
+  album_id INT,
+  command_id INT,
+  song_path TEXT,
+  song_hash TEXT,
+  bad_copies INT NOT NULL DEFAULT 0,
+  lyrics_timed BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  step_started_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS song_wishes_open_song ON song_wishes (song_key)
+  WHERE status NOT IN ('ready', 'failed');

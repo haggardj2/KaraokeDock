@@ -32,6 +32,8 @@ can manage the show from one screen while guests request songs from their phones
 - Optional KaraFun catalog (with a KaraFun subscription): songs are prepared on
   the server when requested and played on the Player with KaraFun's own lyric
   timing, title card and an animated background. Nothing is saved to the media library.
+- Optional [song requests through Lidarr and Nightingale](#song-requests-through-lidarr-and-nightingale-optional)
+  for songs that are in none of the enabled sources.
 - Live singer queues, drag-and-drop ordering, multiple rotation policies,
   autoplay, singer recall, and history import/export.
 - Break music playlists, crossfades, and a choice to pause or silently advance
@@ -388,6 +390,46 @@ For a reverse proxy, forward HTTP and WebSocket traffic to app port 5173, set
 the real number of trusted hops. Do not expose PostgreSQL to untrusted networks.
 For Unraid external databases, attach the app to a network where the database
 hostname resolves.
+
+### Song requests through Lidarr and Nightingale (optional)
+
+Singers can ask for a song that is not in the list. The server lets
+[Lidarr](https://lidarr.audio) find it and hands a copy to
+[Nightingale](https://github.com/rzru/nightingale), which makes the karaoke
+version and plays it. Both must already be running, and Lidarr needs its own
+indexers and download client. The finished song goes into **Nightingale's**
+playback queue, not into the KaraokeDock queue.
+
+The feature is off, and hidden from singers, until the four required
+variables are set:
+
+| Variable | Purpose |
+| --- | --- |
+| `LIDARR_URL`, `LIDARR_API_KEY` | Lidarr's address, including its URL base if it has one, and API key (required) |
+| `NIGHTINGALE_URL` | Address of self-hosted Nightingale (required) |
+| `NIGHTINGALE_SONGS_DIR` | Nightingale's songs folder as mounted in the app container, writable (required) |
+| `LIDARR_QUALITY_PROFILE_ID` | Quality profile for artists that are new to Lidarr; defaults to the root folder's profile |
+| `WISHES_MAX_OPEN_PER_SINGER`, `WISHES_MAX_OPEN` | Songs on the way at a time, per singer (default 3) and in total (default 20) |
+
+Mount Lidarr's music folder at the **same path as in the Lidarr container**,
+because Lidarr reports file locations with that path. Read-only is enough:
+
+```yaml
+    volumes:
+      - "/path/to/music:/music:ro"
+      - "/path/to/nightingale/songs:/songs"
+```
+
+Things to know:
+
+- Files already in the Lidarr library are never replaced. A song that is already
+  there is used as it is, and an album that is partly there is not searched for.
+- Lidarr downloads albums, so a request can add more songs than the one asked for.
+- When Lidarr cannot import a download that a request started, the server imports
+  the files that match, or else removes that download, blocks the release in
+  Lidarr and looks for another copy.
+- Song search uses Deezer, the albums come from MusicBrainz, and Nightingale gets
+  its lyrics from LRCLIB. The server needs outbound HTTPS for the first two.
 
 ## Managing the application
 

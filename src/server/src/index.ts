@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import type { Duplex } from 'node:stream';
 import { createRequire } from 'node:module';
-import { apiRouter, setPostQueueUpdate, syncRemoteGatewayTaskState } from './routes/api';
+import { apiRouter, setPostQueueUpdate, startSongWishes, syncRemoteGatewayTaskState } from './routes/api';
 import { socialAuthNoStore } from './routes/socialAuth.js';
 import { publicLegalRouter } from './routes/publicLegal.js';
 import { mediaRouter } from './routes/media';
@@ -294,6 +294,7 @@ setTimeout(async () => {
       logger.info(`[startup] Log level set to: ${savedLogLevel}`);
     }
 
+    startSongWishes();
     await syncBackgroundTaskState({ runDurationImmediately: true });
     await syncRemoteGatewayTaskState({ runImmediately: true });
     await syncSnapshotSchedule();
