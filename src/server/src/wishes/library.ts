@@ -94,8 +94,9 @@ export class MusicLibrary {
       const title = words(song.title);
       const inTitle = wanted.filter((word) => title.some((own) => own.startsWith(word))).length;
       // Words found outside the title count against a song, words of the title nobody typed a little.
+      // Somebody who types only an artist wants that artist's songs.
       const rank = (wanted.length - inSong.length) * 100 + (inTitle ? 0 : 50) + Math.max(0, title.length - inTitle);
-      hits.push({ song, rank });
+      hits.push({ song, rank: sameName(song.artist, q) ? rank - 100 : rank });
     }
     hits.sort((a, b) => a.rank - b.rank);
     const found: OwnedSong[] = [];
