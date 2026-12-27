@@ -104,6 +104,9 @@ example container name in those instructions with your running app container.
 
 ### Added
 
+- Optional song requests through Lidarr and Nightingale: singers can ask for a
+  song that is not in the list and follow it until it is ready to sing. Off until
+  configured, see [the documentation](docs/README.md#song-requests-through-lidarr-and-nightingale-optional).
 - Android TV Player wrapper with saved server configuration, remote-control
   navigation, fullscreen playback, and a tablet-compatible build option.
 - Separate installable Host and Player PWAs.

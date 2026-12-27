@@ -48,6 +48,8 @@ import { createKarafunRoutes, parseSongId as parseKarafunSongId, sendPublicError
 import { karafunService } from '../karafun/service.js';
 import { getKarafunCatalogRows, getKarafunCatalogStatus, refreshKarafunCatalogIfStale } from '../karafun/catalog.js';
 import { karafunPreparedService } from '../karafun/prepared.js';
+import { createWishesRoutes } from '../wishes/routes.js';
+import { startWishes } from '../wishes/service.js';
 import { setLogLevel, logger, logRequestFailure, type LogLevel } from '../logger';
 import { getRecentLogText } from '../consoleTimestamps.js';
 import {
@@ -3366,6 +3368,12 @@ apiRouter.use(
     resortQueueByRotation,
   }),
 );
+
+// ===================== SONG WISHES (LIDARR + NIGHTINGALE) =====================
+
+const wishesChanged = () => postQueueUpdate('wishes.updated');
+apiRouter.use(createWishesRoutes({ adminGuard, searchLimiter, queueLimiter, onChange: wishesChanged }));
+export const startSongWishes = () => startWishes(wishesChanged);
 
 // ===================== KARAOKE NERDS SEARCH =====================
 

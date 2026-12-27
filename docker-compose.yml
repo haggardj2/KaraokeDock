@@ -47,6 +47,13 @@ services:
       ORIGIN: ${ORIGIN}
       WEB_APP_URL: ${WEB_APP_URL}
       TRUST_PROXY: ${TRUST_PROXY:-1}
+      # Optional song requests through Lidarr and Nightingale; off while these are empty.
+      LIDARR_URL: ${LIDARR_URL:-}
+      LIDARR_API_KEY: ${LIDARR_API_KEY:-}
+      MUSIC_DIR: ${MUSIC_DIR:-}
+      LIDARR_QUALITY_PROFILE_ID: ${LIDARR_QUALITY_PROFILE_ID:-}
+      NIGHTINGALE_URL: ${NIGHTINGALE_URL:-}
+      NIGHTINGALE_SONGS_DIR: ${NIGHTINGALE_SONGS_DIR:-}
     depends_on:
       db:
         condition: service_healthy

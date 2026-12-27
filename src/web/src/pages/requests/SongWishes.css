@@ -1,0 +1,108 @@
+.song-wishes {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+}
+
+.song-wishes-toggle {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.song-wishes form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.song-wishes input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+}
+
+.song-wishes .song-wishes-titles {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.song-wishes .song-wishes-titles input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+}
+
+.song-wishes ul {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.song-wishes li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.song-wishes li div {
+  flex: 1;
+  min-width: 0;
+}
+
+.song-wishes li strong,
+.song-wishes li div small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.song-wishes small {
+  color: var(--color-text-secondary);
+}
+
+.song-wishes .song-wishes-status {
+  flex-shrink: 0;
+  max-width: 45%;
+  text-align: right;
+}
+
+.song-wishes .song-wishes-status.ready {
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+
+.song-wishes-check {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font-size: 20px;
+  cursor: pointer;
+}
