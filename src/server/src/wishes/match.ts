@@ -1,6 +1,6 @@
 // "(Radio Edit)" or "(2011 Remaster)" is the same recording to sing along with; "(piano version)" is not.
 const SAME_WORDS = /^(the|album|single|original|radio|main|lp|us|uk|full|length|digital|digitally|remaster(ed)?|mono|stereo|mix|version|edit|\d+)$/;
-const OTHER_WORDS = /\b(live|piano|acoustic|remix|demo|karaoke|instrumental|orchestral)\b/;
+export const OTHER_WORDS = /\b(live|piano|acoustic|remix|demo|karaoke|instrumental|orchestral)\b/;
 
 function sameRecording(addition: string): boolean {
   const words = addition.match(/[\p{L}\p{N}]+/gu) ?? [];

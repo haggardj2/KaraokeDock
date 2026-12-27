@@ -4,8 +4,9 @@ import { query } from '../db.js';
 import { logger } from '../logger.js';
 import { type FailedImport, findReleaseGroups, Lidarr, Nightingale } from './clients.js';
 import { getWishesConfig, type WishesConfig } from './config.js';
+import { musicLibrary, type OwnedSong } from './library.js';
 import { normalize, safeSegment } from './match.js';
-import { copyTagged } from './tags.js';
+import { copyTagged, readTags } from './tags.js';
 
 // new -> searching -> downloading -> preparing -> ready, or failed from any step
 export type WishStatus = 'new' | 'searching' | 'downloading' | 'preparing' | 'ready' | 'failed';
@@ -28,6 +29,8 @@ export interface Wish {
   bad_copies: number;
   /** Timed lyrics were tried; never more than once per wish. */
   lyrics_timed: boolean;
+  /** Chosen from the music folder: its path in there. */
+  source_file: string | null;
   created_at: Date;
   step_started_at: Date;
 }
@@ -48,6 +51,7 @@ export class WishProcessor {
     private readonly lidarr = new Lidarr(config),
     private readonly nightingale = new Nightingale(config),
     private readonly releaseGroups = findReleaseGroups,
+    private readonly library = musicLibrary(config.musicDir),
   ) {}
 
   /** One step for one wish; returns what changed. */
@@ -55,12 +59,16 @@ export class WishProcessor {
     const age = now - new Date(wish.step_started_at).getTime();
     switch (wish.status) {
       case 'new': {
+        const chosen = wish.source_file && this.library ? this.library.absolute(wish.source_file) : null;
+        if (chosen && await stat(chosen).catch(() => null)) return this.handOver(wish, chosen);
         // Trying again starts with a rescan of the artist's folder; the song may be there by now.
         if (wish.command_id && age < LIMITS_MS.searching && !(await this.lidarr.searchFinished(wish.command_id))) {
           return { detail: (await this.lidarr.scanStatus()) ?? 'Checking the music library' };
         }
         const owned = await this.lidarr.findOwned(wish.artist, wish.title);
         if (owned) return this.handOver(wish, owned);
+        const unknown = await this.library?.find(wish.artist, wish.title);
+        if (unknown) return this.handOver(wish, this.library!.absolute(unknown.file));
         return this.tryNext(wish, await this.releaseGroups(wish.artist, wish.title));
       }
       case 'searching':
@@ -226,6 +234,7 @@ export function startWishes(onChange: () => void): void {
   const config = getWishesConfig();
   if (!config) return;
   const processor = new WishProcessor(config);
+  void musicLibrary(config.musicDir)?.refresh();
   let timer: NodeJS.Timeout | undefined;
   let running = false;
   const run = async () => {
@@ -308,8 +317,17 @@ export async function listWishes() {
   )).rows;
 }
 
+/** The names to use for a file from the music folder: its tags, or else its path. */
+export async function ownedSong(config: WishesConfig, file: string): Promise<OwnedSong | null> {
+  const library = musicLibrary(config.musicDir);
+  const song = await library?.get(file);
+  if (!song) return null;
+  const tags = await readTags(library!.absolute(file)).catch(() => ({ artist: '', title: '' }));
+  return tags.artist && tags.title ? { ...song, artist: tags.artist, title: tags.title } : song;
+}
+
 export async function addWish(
-  config: WishesConfig, artist: string, title: string, singer: { id: bigint; display_name: string },
+  config: WishesConfig, artist: string, title: string, singer: { id: bigint; display_name: string }, sourceFile: string | null = null,
 ): Promise<{ status: number; body: unknown }> {
   const songKey = `${normalize(artist)}|${normalize(title)}`;
   const open = await query<{ total: number; own: number; same: number }>(
@@ -326,9 +344,9 @@ export async function addWish(
   }
   if (total >= config.maxOpen) return { status: 429, body: { error: 'Too many songs on the way, try again later' } };
   const added = await query(
-    `INSERT INTO song_wishes (artist, title, song_key, requested_by, singer_id) VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO song_wishes (artist, title, song_key, requested_by, singer_id, source_file) VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (song_key) WHERE status NOT IN ('ready', 'failed') DO NOTHING RETURNING id, artist, title, status`,
-    [artist, title, songKey, singer.display_name, String(singer.id)],
+    [artist, title, songKey, singer.display_name, String(singer.id), sourceFile],
   );
   if (!added.rows[0]) return { status: 409, body: { error: 'This song is already requested' } };
   return { status: 201, body: added.rows[0] };

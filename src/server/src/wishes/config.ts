@@ -7,6 +7,8 @@ export interface WishesConfig {
   nightingaleUrl: string;
   /** Folder Nightingale reads its songs from, writable here. */
   songsDir: string;
+  /** The music library, readable here, to offer songs that are already there; null without it. */
+  musicDir: string | null;
   maxOpenPerSinger: number;
   maxOpen: number;
 }
@@ -29,6 +31,7 @@ export function getWishesConfig(env: NodeJS.ProcessEnv = process.env): WishesCon
     qualityProfileId: positive(env.LIDARR_QUALITY_PROFILE_ID),
     nightingaleUrl,
     songsDir,
+    musicDir: (env.MUSIC_DIR ?? '').trim() || null,
     maxOpenPerSinger: positive(env.WISHES_MAX_OPEN_PER_SINGER) ?? 3,
     maxOpen: positive(env.WISHES_MAX_OPEN) ?? 20,
   };

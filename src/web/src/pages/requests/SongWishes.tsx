@@ -7,6 +7,8 @@ interface SongHit {
   title: string;
   artist: string;
   album: string;
+  /** Set when the song is in the music folder already. */
+  file?: string;
 }
 
 interface Wish {
@@ -98,11 +100,11 @@ export default function SongWishes({
       await api("/api/wishes", {
         method: "POST",
         headers,
-        body: JSON.stringify({ artist: hit.artist, title: hit.title, requestedBy, singerUuid }),
+        body: JSON.stringify({ artist: hit.artist, title: hit.title, file: hit.file, requestedBy, singerUuid }),
       });
       setHits(null);
       setText("");
-      setMessage(`${hit.title} is on its way. This can take a while.`);
+      setMessage(hit.file ? `${hit.title} is being prepared.` : `${hit.title} is on its way. This can take a while.`);
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -147,8 +149,9 @@ export default function SongWishes({
                 <li key={hit.id}>
                   <div>
                     <strong>{hit.title}</strong>
-                    <small>{hit.artist} · {hit.album}</small>
+                    <small>{[hit.artist, hit.album].filter(Boolean).join(" · ")}</small>
                   </div>
+                  {hit.file && <small className="song-wishes-status ready">In your music</small>}
                   <button type="button" className="add-btn" disabled={busy} onClick={() => void wish(hit)}>
                     Ask
                   </button>

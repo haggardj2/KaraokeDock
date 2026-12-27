@@ -9,7 +9,7 @@ import { sameName, songTitle } from './match.js';
 const run = promisify(execFile);
 const OPTIONS = { timeout: 120_000 };
 
-async function readTags(file: string): Promise<{ artist: string; title: string }> {
+export async function readTags(file: string): Promise<{ artist: string; title: string }> {
   const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format_tags:stream_tags', '-of', 'json', file], OPTIONS);
   const data = JSON.parse(stdout);
   // Ogg files keep their tags on the stream.

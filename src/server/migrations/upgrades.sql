@@ -379,6 +379,7 @@ CREATE TABLE IF NOT EXISTS song_wishes (
   song_hash TEXT,
   bad_copies INT NOT NULL DEFAULT 0,
   lyrics_timed BOOLEAN NOT NULL DEFAULT FALSE,
+  source_file TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   step_started_at TIMESTAMPTZ NOT NULL DEFAULT now()
