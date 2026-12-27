@@ -29,9 +29,10 @@ export function createWishesRoutes(deps: {
   router.get('/wishes/search', deps.searchLimiter, async (req, res) => {
     const q = text(req.query.q).slice(0, MAX_LENGTH);
     if (!q) return res.json([]);
+    const titlesFirst = req.query.titles === '1';
     const [owned, online] = await Promise.all([
-      musicLibrary(config.musicDir)?.search(q) ?? [],
-      searchSongs(q).catch((error) => {
+      musicLibrary(config.musicDir)?.search(q, titlesFirst) ?? [],
+      searchSongs(q, titlesFirst).catch((error) => {
         logger.warn('[wishes] song search failed:', error);
         return null;
       }),

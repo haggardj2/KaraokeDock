@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../logger.js';
-import { OTHER_WORDS, sameName, words } from './match.js';
+import { countWords, OTHER_WORDS, sameName, words } from './match.js';
 
 export interface OwnedSong {
   /** Path inside the music folder. */
@@ -81,7 +81,7 @@ export class MusicLibrary {
     logger.info(`[wishes] ${entries.length} songs in the music folder`);
   }
 
-  async search(q: string): Promise<OwnedSong[]> {
+  async search(q: string, titlesFirst = false): Promise<OwnedSong[]> {
     const wanted = words(q);
     if (!wanted.length) return [];
     await this.refresh();
@@ -91,12 +91,14 @@ export class MusicLibrary {
       if (!inSong.length) continue;
       if (inSong.length < wanted.length
         && !wanted.every((word) => inSong.includes(word) || song.albumWords.some((own) => own.startsWith(word)))) continue;
-      const title = words(song.title);
-      const inTitle = wanted.filter((word) => title.some((own) => own.startsWith(word))).length;
-      // Words found outside the title count against a song, words of the title nobody typed a little.
+      const inTitle = countWords(wanted, song.title);
+      const extra = Math.max(0, words(song.title).length - inTitle);
+      let rank: number;
+      if (titlesFirst) rank = (wanted.length - inTitle) * 100 + extra;
       // Somebody who types only an artist wants that artist's songs.
-      const rank = (wanted.length - inSong.length) * 100 + (inTitle ? 0 : 50) + Math.max(0, title.length - inTitle);
-      hits.push({ song, rank: sameName(song.artist, q) ? rank - 100 : rank });
+      else if (sameName(song.artist, q)) rank = -1;
+      else rank = (wanted.length - inSong.length) * 100 + (inTitle ? 0 : 50) + extra;
+      hits.push({ song, rank });
     }
     hits.sort((a, b) => a.rank - b.rank);
     const found: OwnedSong[] = [];

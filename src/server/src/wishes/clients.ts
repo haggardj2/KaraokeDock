@@ -1,6 +1,6 @@
 import type { WishesConfig } from './config.js';
 import { fitTimedLyrics, guessLanguage } from './lyrics.js';
-import { matchFiles, sameName } from './match.js';
+import { countWords, matchFiles, sameName, words } from './match.js';
 
 const USER_AGENT = 'KaraokeDock (https://github.com/haggardj2/KaraokeDock)';
 
@@ -20,11 +20,11 @@ export interface SongHit {
   durationSec: number;
 }
 
-export async function searchSongs(q: string): Promise<SongHit[]> {
-  const result = await request(`https://api.deezer.com/search?limit=15&q=${encodeURIComponent(q)}`, {}, 10_000);
+export async function searchSongs(q: string, titlesFirst = false): Promise<SongHit[]> {
+  const result = await request(`https://api.deezer.com/search?limit=${titlesFirst ? 50 : 15}&q=${encodeURIComponent(q)}`, {}, 10_000);
   if (result?.error) throw new Error(`Song search failed: ${result.error.message}`);
   const seen = new Set<string>();
-  return (result?.data ?? [])
+  const hits: SongHit[] = (result?.data ?? [])
     .map((row: any) => ({
       id: Number(row.id),
       title: String(row.title ?? ''),
@@ -38,6 +38,9 @@ export async function searchSongs(q: string): Promise<SongHit[]> {
       seen.add(key);
       return true;
     });
+  if (!titlesFirst) return hits;
+  const wanted = words(q);
+  return hits.sort((a, b) => countWords(wanted, b.title) - countWords(wanted, a.title)).slice(0, 15);
 }
 
 const quoted = (value: string) => `"${value.replace(/["\\]/g, ' ')}"`;

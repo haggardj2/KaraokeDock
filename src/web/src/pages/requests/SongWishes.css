@@ -40,6 +40,19 @@
   font-size: 16px;
 }
 
+.song-wishes .song-wishes-titles {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.song-wishes .song-wishes-titles input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+}
+
 .song-wishes ul {
   margin: 12px 0 0;
   padding: 0;

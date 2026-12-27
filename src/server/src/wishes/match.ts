@@ -29,6 +29,12 @@ export function words(value: string): string[] {
   return value.normalize('NFKD').replace(/[\p{M}'’`´]/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+/** How many of the wanted words, or beginnings of words, a name has. */
+export function countWords(wanted: string[], name: string): number {
+  const own = words(name);
+  return wanted.filter((word) => own.some((value) => value.startsWith(word))).length;
+}
+
 export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];

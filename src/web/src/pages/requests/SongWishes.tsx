@@ -46,6 +46,7 @@ export default function SongWishes({
   const [wishes, setWishes] = useState<Wish[]>([]);
   const [text, setText] = useState("");
   const [hits, setHits] = useState<SongHit[] | null>(null);
+  const [titlesFirst, setTitlesFirst] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -67,13 +68,12 @@ export default function SongWishes({
 
   if (!enabled) return null;
 
-  async function search(event: FormEvent) {
-    event.preventDefault();
+  async function search(titles: boolean) {
     if (!text.trim()) return;
     setBusy(true);
     setMessage("");
     try {
-      setHits(await api(`/api/wishes/search?q=${encodeURIComponent(text.trim())}`));
+      setHits(await api(`/api/wishes/search?q=${encodeURIComponent(text.trim())}${titles ? "&titles=1" : ""}`));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -129,7 +129,12 @@ export default function SongWishes({
       </button>
       {open && (
         <>
-          <form onSubmit={search}>
+          <form
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              void search(titlesFirst);
+            }}
+          >
             <input
               value={text}
               maxLength={200}
@@ -141,6 +146,18 @@ export default function SongWishes({
               {busy ? "…" : "Search"}
             </button>
           </form>
+          <label className="song-wishes-titles">
+            <input
+              type="checkbox"
+              checked={titlesFirst}
+              disabled={busy}
+              onChange={(event) => {
+                setTitlesFirst(event.target.checked);
+                if (hits) void search(event.target.checked);
+              }}
+            />
+            Search titles first
+          </label>
           {message && <p role="status">{message}</p>}
           {hits && (
             <ul>
