@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../logger.js';
-import { countWords, OTHER_WORDS, sameName, words } from './match.js';
+import { countWords, normalize, OTHER_WORDS, sameName, words } from './match.js';
 
 export interface OwnedSong {
   /** Path inside the music folder. */
@@ -37,9 +37,16 @@ export function songFromPath(file: string): OwnedSong | null {
 
 const isLive = (song: OwnedSong) => OTHER_WORDS.test(`${song.album} ${song.title}`.toLowerCase());
 
+const plain = (song?: Entry): OwnedSong | null =>
+  (song ? { file: song.file, artist: song.artist, album: song.album, title: song.title } : null);
+
+const nameKey = (artist: string, title: string) => `${normalize(artist)}|${normalize(title)}`;
+
 /** Searches a music folder by the names of its folders and files, so also what Lidarr does not recognise. */
 export class MusicLibrary {
   private entries: Entry[] = [];
+  /** Songs by artist and title, without live and karaoke versions. */
+  private byName = new Map<string, Entry>();
   private readAt = 0;
   private reading: Promise<void> | null = null;
 
@@ -77,6 +84,11 @@ export class MusicLibrary {
     }
     // Studio versions first: the first of several copies of a song is the one that is offered.
     this.entries = entries.sort((a, b) => Number(isLive(a)) - Number(isLive(b)) || a.file.localeCompare(b.file));
+    this.byName = new Map();
+    for (const song of this.entries) {
+      const name = nameKey(song.artist, song.title);
+      if (!isLive(song) && !this.byName.has(name)) this.byName.set(name, song);
+    }
     this.readAt = Date.now();
     logger.info(`[wishes] ${entries.length} songs in the music folder`);
   }
@@ -92,7 +104,8 @@ export class MusicLibrary {
       if (inSong.length < wanted.length
         && !wanted.every((word) => inSong.includes(word) || song.albumWords.some((own) => own.startsWith(word)))) continue;
       const inTitle = countWords(wanted, song.title);
-      const extra = Math.max(0, words(song.title).length - inTitle);
+      // Exactly this title goes before longer ones and before "Yesterdays" for "Yesterday".
+      const extra = sameName(song.title, q) ? -0.5 : Math.max(0, words(song.title).length - inTitle);
       let rank: number;
       if (titlesFirst) rank = (wanted.length - inTitle) * 100 + extra;
       // Somebody who types only an artist wants that artist's songs.
@@ -104,7 +117,7 @@ export class MusicLibrary {
     const found: OwnedSong[] = [];
     for (const { song } of hits) {
       if (found.some((other) => sameName(other.title, song.title) && sameName(other.artist, song.artist))) continue;
-      found.push({ file: song.file, artist: song.artist, album: song.album, title: song.title });
+      found.push(plain(song)!);
       if (found.length === MAX_HITS) break;
     }
     return found;
@@ -113,13 +126,13 @@ export class MusicLibrary {
   /** A file the list holds, so a request can never name anything else on the disk. */
   async get(file: string): Promise<OwnedSong | null> {
     await this.refresh();
-    return this.entries.find((song) => song.file === file) ?? null;
+    return plain(this.entries.find((song) => song.file === file));
   }
 
   /** The song itself, not a live or karaoke version. */
   async find(artist: string, title: string): Promise<OwnedSong | null> {
     await this.refresh();
-    return this.entries.find((song) => sameName(song.artist, artist) && sameName(song.title, title) && !isLive(song)) ?? null;
+    return plain(this.byName.get(nameKey(artist, title)));
   }
 
   absolute(file: string): string {

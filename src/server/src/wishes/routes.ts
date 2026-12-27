@@ -30,8 +30,9 @@ export function createWishesRoutes(deps: {
     const q = text(req.query.q).slice(0, MAX_LENGTH);
     if (!q) return res.json([]);
     const titlesFirst = req.query.titles === '1';
+    const library = musicLibrary(config.musicDir);
     const [owned, online] = await Promise.all([
-      musicLibrary(config.musicDir)?.search(q, titlesFirst) ?? [],
+      library?.search(q, titlesFirst) ?? [],
       searchSongs(q, titlesFirst).catch((error) => {
         logger.warn('[wishes] song search failed:', error);
         return null;
@@ -39,8 +40,9 @@ export function createWishesRoutes(deps: {
     ]);
     if (!online && !owned.length) return res.status(502).json({ error: 'Song search is not available right now' });
     // Songs with a `file` are in the music folder already and need no download.
-    const others = (online ?? []).filter((hit) =>
-      !owned.some((song) => sameName(song.artist, hit.artist) && sameName(song.title, hit.title)));
+    const others = await Promise.all((online ?? [])
+      .filter((hit) => !owned.some((song) => sameName(song.artist, hit.artist) && sameName(song.title, hit.title)))
+      .map(async (hit) => ({ ...hit, ...await library?.find(hit.artist, hit.title) })));
     res.json([...owned.map((song, index) => ({ id: -1 - index, ...song })), ...others]);
   });
 
