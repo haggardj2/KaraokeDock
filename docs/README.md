@@ -408,6 +408,7 @@ variables are set:
 | `LIDARR_URL`, `LIDARR_API_KEY` | Lidarr's address, including its URL base if it has one, and API key (required) |
 | `NIGHTINGALE_URL` | Address of self-hosted Nightingale (required) |
 | `NIGHTINGALE_SONGS_DIR` | Nightingale's songs folder as mounted in the app container, writable (required) |
+| `MUSIC_DIR` | Music folder as mounted in the app container, to offer songs that are already there; without it only Lidarr's own library is checked |
 | `LIDARR_QUALITY_PROFILE_ID` | Quality profile for artists that are new to Lidarr; defaults to the root folder's profile |
 | `WISHES_MAX_OPEN_PER_SINGER`, `WISHES_MAX_OPEN` | Songs on the way at a time, per singer (default 3) and in total (default 20) |
 
@@ -424,6 +425,12 @@ Things to know:
 
 - Files already in the Lidarr library are never replaced. A song that is already
   there is used as it is, and an album that is partly there is not searched for.
+- With `MUSIC_DIR`, search also covers files that Lidarr does not recognise, by
+  their names (`Artist/Album/01 - Title.flac`). They are marked "In your music" and
+  copied without a download. The list is read at start, and again when it is over
+  an hour old.
+- An artist's own songs come first when only the artist is typed. "Search titles
+  first" puts songs with those words in the title first.
 - Lidarr downloads albums, so a request can add more songs than the one asked for.
 - When Lidarr cannot import a download that a request started, the server imports
   the files that match, or else removes that download, blocks the release in
